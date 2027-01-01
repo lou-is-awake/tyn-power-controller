@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_DOWN
 from math import isfinite
 import threading
 import time
@@ -11,6 +12,33 @@ from native_bridge import to_native_intent, normalize_total_load_kw, require_net
 from runtime_types import SAFE, RELEASE, Target, validate, LIMIT, HA, instant, sale_allowed
 
 _USE_LAST_BACKUP = object()
+
+
+def _canonical_target(target, hard_limits=None):
+    """Quantize targets without rounding past the physical/configured cap."""
+    # SAFE is a fixed verified physical profile, independent of economic
+    # dispatch settings. It is also the DISARM destination.
+    if target==SAFE:return SAFE
+    limits=LIMIT if hard_limits is None else hard_limits
+    result={}
+    for key in ('export','pcs','charge','discharge'):
+        raw=Decimal(str(getattr(target,key)))
+        cap=min(Decimal(str(LIMIT[key])),Decimal(str(limits.get(key,LIMIT[key]))))
+        value=Decimal(str(round(float(raw),2)))
+        if value>cap:
+            value=(cap*100).to_integral_value(rounding=ROUND_DOWN)/100
+        if raw>0 and value<=0:
+            raise ValueError('positive '+key+' target is below actuator command resolution')
+        result[key]=float(value)
+    return replace(target,**result)
+
+
+def _matches_numeric_command(actual, target):
+    """Require exact zero; allow positive readbacks within inclusive 0.01."""
+    actual, target = float(actual), float(target)
+    if target == 0.0:
+        return actual == 0.0
+    return abs(Decimal(str(actual)) - Decimal(str(target))) <= Decimal('0.01')
 
 
 def _q1_obligations(plan):
@@ -141,6 +169,18 @@ class Controller:
         self._readback_values[key]=value
         self._readback_at=self.clock()
         return value
+    def _canonical_target(self,target,hard_limits=None):
+        limits={}
+        if self.dispatch is not None:
+            limits.update({'export':self.dispatch.export_kw,'pcs':self.dispatch.pcs_kw,
+                           'charge':self.dispatch.charge_kw,'discharge':self.dispatch.discharge_kw})
+            if target.mode=='buy':
+                limits['pcs']=min(limits['pcs'],self.dispatch.site_import_kw)
+                limits['charge']=min(limits['charge'],self.dispatch.site_import_kw)
+        if hard_limits:
+            for key,value in hard_limits.items():
+                limits[key]=min(float(value),float(limits.get(key,LIMIT[key])))
+        return _canonical_target(target,limits or None)
     def readback_snapshot(self):
         """Return only values already observed by executor reads; never touches device."""
         with self.lock:
@@ -159,11 +199,14 @@ class Controller:
     def release(self):
         return self.safe_now('explicit release',release_after_verified=True)
     def _set(self,k,v,valid):
+        if k in ('export','pcs','charge','discharge','backup'):
+            v=round(float(v),2)
         validate(k,v)
         def matches():
             x=self._read(k)
             validate(k,x)
-            return x==v or (k not in ('mode','backup') and v>0 and abs(x-v)<.1)
+            if k=='mode':return x==v
+            return _matches_numeric_command(x,v)
         for _ in range(3):
             if matches(): return
             if not valid(): raise RuntimeError('authority changed')
@@ -176,6 +219,7 @@ class Controller:
                     time.sleep(.1)
         if not matches(): raise RuntimeError('readback '+k)
     def _apply_unlocked(self,target,valid,*,mode_first=False,backup=None,offgrid=False):
+        target=self._canonical_target(target)
         desired=asdict(target)
         if offgrid: desired.pop('export')
         for k,v in desired.items(): validate(k,v)
@@ -191,8 +235,10 @@ class Controller:
         for k,v in desired.items():
             x=self._read(k)
             validate(k,x)
-            if x!=v and (k in ('mode','backup') or v==0 or abs(x-v)>=.1):
+            if (x!=v if k=='mode' else not _matches_numeric_command(x,v)):
                 raise RuntimeError('final readback '+k)
+            if target!=SAFE and k in LIMIT and not self._readback_within_hard_cap(k,x,desired['mode']):
+                raise RuntimeError('final readback exceeds hard cap '+k)
         if not valid(): raise RuntimeError('final authority')
     def _apply(self,target,valid,*,mode_first=False,backup=None,offgrid=False):
         # Every device write is serialized here. The heartbeat can set the
@@ -265,8 +311,9 @@ class Controller:
             # Read through the configured gateway before deciding whether writes are needed.
             try:
                 matched=(self._read('mode')=='self' and self._read('export')==0.0 and
-                    self._read('pcs')==SAFE.pcs and self._read('charge')==SAFE.charge and
-                    self._read('discharge')==SAFE.discharge)
+                    _matches_numeric_command(self._read('pcs'),SAFE.pcs) and
+                    _matches_numeric_command(self._read('charge'),SAFE.charge) and
+                    _matches_numeric_command(self._read('discharge'),SAFE.discharge))
             except Exception:matched=False
             if not matched:
                 self._apply_unlocked(SAFE,lambda:self.writer_owned)
@@ -275,8 +322,9 @@ class Controller:
             safe_backup=self._read('backup')
             validate('backup',safe_backup)
             if not (self._readback_values['mode']=='self' and self._readback_values['export']==0.0 and
-                    self._readback_values['pcs']==SAFE.pcs and self._readback_values['charge']==SAFE.charge and
-                    self._readback_values['discharge']==SAFE.discharge):
+                    _matches_numeric_command(self._readback_values['pcs'],SAFE.pcs) and
+                    _matches_numeric_command(self._readback_values['charge'],SAFE.charge) and
+                    _matches_numeric_command(self._readback_values['discharge'],SAFE.discharge)):
                 raise RuntimeError('SAFE readback mismatch')
             self.safety_pending=False
             self.armed=bool(keep_armed_after_verified and was_armed)
@@ -355,12 +403,12 @@ class Controller:
             d=self.dispatch
             if d is None:raise RuntimeError('Manual dispatch blocked: configured controller limits are unavailable.')
             export=min(10.0,float(d.export_kw))
-            if mode=='self':target=Target('self',export,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw))
-            elif mode=='standby':target=Target('standby',0.0,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw))
+            if mode=='self':target=self._canonical_target(Target('self',export,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw)))
+            elif mode=='standby':target=self._canonical_target(Target('standby',0.0,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw)))
             elif mode=='charge_pv':
                 pcs=min(float(d.pcs_kw),float(d.site_import_kw))
-                target=Target('buy',0.0,pcs,min(float(d.charge_kw),float(d.site_import_kw)),0.0)
-            else:target=Target('sell',export,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw))
+                target=self._canonical_target(Target('buy',0.0,pcs,min(float(d.charge_kw),float(d.site_import_kw)),0.0))
+            else:target=self._canonical_target(Target('sell',export,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw)))
             self.armed=True
             if not self.safe_now('manual profile transition preflight',keep_armed_after_verified=True):
                 raise RuntimeError('Manual dispatch blocked: SAFE readback is pending.')
@@ -480,14 +528,12 @@ class Controller:
                 if expected is None:
                     return self.safe_now('heartbeat missing intended profile')
                 values={k:self._read(k) for k in ('mode','export','pcs','charge','discharge')}
-                actual_safe=(values['mode']=='self' and values['export']==0.0 and
-                    values['pcs']==SAFE.pcs and values['charge']==SAFE.charge and
-                    values['discharge']==SAFE.discharge)
+                actual_safe=self._target_matches_values(values,SAFE)
                 actual_backup=self._read('backup')
-                backup_matches=(expected_backup is None or abs(actual_backup-expected_backup)<.1)
+                backup_matches=(expected_backup is None or
+                    _matches_numeric_command(actual_backup,round(float(expected_backup),2)))
                 if actual_safe and expected==SAFE and backup_matches:return True
-                same=values['mode']==expected.mode and values['export']==expected.export
-                same=same and all(abs(values[k]-getattr(expected,k))<.1 for k in ('pcs','charge','discharge'))
+                same=self._target_matches_values(values,expected)
                 same=same and backup_matches
                 if not same and self.transition_active and now_mono<self.transition_deadline_mono:
                     intermediate=True
@@ -591,15 +637,31 @@ class Controller:
         healthy controller flag cannot stand in for actual device MATCH.
         """
         values={k:self._read(k) for k in ('mode','export','pcs','charge','discharge')}
-        if not (values['mode']==target.mode and values['export']==target.export):
-            return False
-        if any(abs(values[k]-getattr(target,k))>=.1
-               for k in ('pcs','charge','discharge')):
-            return False
+        if not self._target_matches_values(values,target):return False
         expected_backup=self.last_intended_backup if backup is _USE_LAST_BACKUP else backup
         if expected_backup is not None:
-            return abs(self._read('backup')-expected_backup)<.1
+            return _matches_numeric_command(self._read('backup'),round(float(expected_backup),2))
         return True
+
+    def _target_matches_values(self,values,target):
+        target=self._canonical_target(target)
+        if values['mode']!=target.mode:return False
+        if not all(_matches_numeric_command(values[key],getattr(target,key))
+                   for key in ('export','pcs','charge','discharge')):
+            return False
+        if target==SAFE:return True
+        return all(self._readback_within_hard_cap(key,values[key],target.mode)
+                   for key in ('export','pcs','charge','discharge'))
+
+    def _readback_within_hard_cap(self,key,value,mode):
+        hard=LIMIT[key]
+        if self.dispatch is not None:
+            hard=min(hard,float(getattr(self.dispatch,{
+                'export':'export_kw','pcs':'pcs_kw','charge':'charge_kw',
+                'discharge':'discharge_kw'}[key])))
+            if mode=='buy' and key in ('pcs','charge'):
+                hard=min(hard,float(self.dispatch.site_import_kw))
+        return float(value)<=hard
 
     def tick(self):
         with self.lock:
@@ -694,6 +756,7 @@ class Controller:
                                       keep_armed_after_verified=True)
                         return
                     target,reason,until=self.resolve(p,t,slot)
+                    target=self._canonical_target(target)
                 if reason in ('safe','invalid glide'):
                     self.safe_now('invalid inputs or unsupported intent')
                     return
@@ -728,6 +791,7 @@ class Controller:
                         starting_profile=SAFE
                         planning_dispatch=self.dispatch
                         target,reason,until=self.resolve(p,t,slot)
+                        target=self._canonical_target(target)
                         if reason in ('safe','invalid glide'):
                             self.safe_now('market rollover re-evaluation has no valid intent')
                             return
@@ -797,6 +861,7 @@ class Controller:
                             self._set('backup',round(p.floor*100,2),valid)
                             transition_backup=round(p.floor*100,2)
                             target,reason=SAFE,'glide restored'
+                        target=self._canonical_target(target)
                         self._apply_unlocked(target,valid)
                 finally:
                     self.writer_lock.release()

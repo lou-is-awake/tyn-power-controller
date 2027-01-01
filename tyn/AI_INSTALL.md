@@ -1,4 +1,4 @@
-# Optional AI-assisted setup — Version 1.01
+# Optional AI-assisted setup — Version 1.06
 
 AI may help review a proposed binding map from read-only Home Assistant definitions. It cannot safely infer an entity from a similar name or grant control authority.
 

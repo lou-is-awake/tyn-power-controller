@@ -98,8 +98,8 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertEqual(price['end_epoch'],float(app.source.confirmed.slot+app.source.confirmed.duration))
         self.assertAlmostEqual(price['import_aud_kwh'],app.source.confirmed.buy)
         self.assertAlmostEqual(price['export_aud_kwh'],app.source.confirmed.fit)
-        self.assertIn('A true zero remains zero; unavailable intervals remain gaps.',dashboard_html('a'*32).decode())
-        self.assertIn('Measured confirmed price intervals',dashboard_html('a'*32).decode())
+        self.assertIn('A true zero remains visible; unavailable intervals remain gaps.',dashboard_html('a'*32).decode())
+        self.assertIn('Price history coverage',dashboard_html('a'*32).decode())
 
     def test_up_next_uses_active_reserve_schedule_not_draft(self):
         _,app=self.make_app()
@@ -185,8 +185,8 @@ class ObservePreviewAndTransactions(TestCase):
             self.assertIsNotNone(item['pv_kw'])
             self.assertIsNotNone(item['load_kw'])
         self.assertIn('Signed power balance',dashboard_html('a'*32).decode())
-        self.assertIn('Battery SOC · shaded right-side % scale',dashboard_html('a'*32).decode())
-        self.assertIn('A true zero remains zero; unavailable intervals remain gaps.',dashboard_html('a'*32).decode())
+        self.assertIn('Forecast SOC · shaded %',dashboard_html('a'*32).decode())
+        self.assertIn('A true zero remains visible; unavailable intervals remain gaps.',dashboard_html('a'*32).decode())
 
     def test_chart_does_not_render_expired_or_previous_slot_ess_soc_plan(self):
         _,app=self.make_app()
@@ -221,7 +221,7 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertEqual(ui['ac']['cutoff_local'],'07:30')
         self.assertIn("Object.is(c,-0)",html)
         self.assertIn("Math.abs(n)<1",html)
-        self.assertIn('A true zero remains zero; unavailable intervals remain gaps.',html)
+        self.assertIn('A true zero remains visible; unavailable intervals remain gaps.',html)
         adapter=NativeDashboardRuntime(app)
         if adapter.draft_policy.cutoff != .02:
             adapter._dispatch('sell_cutoff',{'soc':2,'draft_token':adapter.draft_token})

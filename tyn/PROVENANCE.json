@@ -1,13 +1,13 @@
 {
   "project": "TYN Power Controller",
   "display_name": "TYN Power Controller",
-  "version": "1.0.5",
-  "candidate_status": "Version 1.05 combined ARM release, Q4 qualification, and dashboard correction",
+  "version": "1.0.6",
+  "candidate_status": "Version 1.06 source; offline checks passed; desktop/landscape review and live HA validation remain pending.",
   "source_basis": {
     "repository": "https://github.com/lou-is-awake/tyn-power-controller",
-    "baseline_commit": "e971d2404a0aead498def1e6afc369eb439ad447"
+    "baseline_commit": "e4e76560eeaa6804380fcf545bad89276ae0d76c"
   },
-  "change": "Preserve Version 1.04 operator ARM and verified DISARM release correction; qualify Q4 as a subset of Q2 using chronological forecast load, committed EV timing, and cutoff-plus-five recovery; distinguish unavailable Q4 from resolved zero; keep conditional Q2 replacement obligations tied to displaced forecast load; anchor SOC shading at measured NOW.",
+  "change": "Consolidate current documentation; apply the independently accepted actuator precision correction with canonical two-decimal writes, positive ±0.01 readback tolerance, exact SAFE zero and mode, unchanged physical limits and authority checks, and no Vo/Va changes; integrate the independently accepted dashboard #8 offline candidate. Full browser render and live HA remain unverified.",
   "source_handling": {
     "credentials_in_package": false,
     "site_entity_ids_in_package": false,
@@ -15,22 +15,38 @@
     "test_data": "synthetic only"
   },
   "verification": {
-    "focused_command": "python3 -B -m unittest test_engine test_independent_safety test_dashboard_two_chart -q (from tyn/)",
-    "focused_run": 148,
-    "focused_passed": 146,
-    "focused_skipped": 2,
-    "full_command": "python3 -B -m unittest discover -q (from tyn/)",
-    "full_run": 342,
-    "full_passed": 340,
-    "full_skipped": 2,
-    "full_failed": 0,
+    "status": "Combined offline checks passed; desktop/landscape and live HA verification pending.",
+    "focused": {
+      "command": "python3 -B -m unittest test_engine test_independent_safety test_native_qualification test_dashboard_two_chart test_fractional_actuator_precision test_observe_preview_and_transactions -q",
+      "run": 202,
+      "passed": 200,
+      "skipped": 2,
+      "failed": 0
+    },
+    "full": {
+      "command": "python3 -B -m unittest discover -q",
+      "run": 354,
+      "passed": 352,
+      "skipped": 2,
+      "failed": 0
+    },
+    "dashboard_acceptance_evidence": "offline accepted; hashes verified for 4 supplied files",
+    "desktop_landscape_render": "pending; Chromium/browser rendering unavailable",
+    "renderer": {
+      "command": "dashboard_html pipe to node test_dashboard_chart_render.js",
+      "passed": true
+    },
     "live_commissioning": false,
     "production_operations": false,
-    "github_writes": false,
-    "app_entry_point_live_test": false,
-    "pv_rounding_regression_command": "python3 -B -m unittest test_ha_app.HAAppTests.test_legacy_pv_adaptive_state_reaches_production_forecast_path -q (from tyn/)",
-    "pv_rounding_regression_runs": 3,
-    "pv_rounding_regression_passed": 3
+    "prior_version_1_05_runtime_results": {
+      "baseline_commit": "e971d2404a0aead498def1e6afc369eb439ad447",
+      "full_run": 342,
+      "full_passed": 340,
+      "full_skipped": 2,
+      "full_failed": 0,
+      "not_evidence_of_1_06_use": true
+    },
+    "github_writes_during_verification": false
   },
-  "display_version": "Version 1.05"
+  "display_version": "Version 1.06"
 }

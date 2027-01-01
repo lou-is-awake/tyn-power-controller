@@ -206,7 +206,7 @@ class Qualification(TestCase):
         self.assertAlmostEqual(app.ctrl.last_decision_record['decision']['quantity_kwh'],5/6)
         self.assertEqual(app.ctrl.dev.values['mode'],'sell')
         self.assertEqual(app.ctrl.dev.values['export'],10.0)
-        self.assertAlmostEqual(app.ctrl.dev.values['discharge'],8.4914)
+        self.assertEqual(app.ctrl.dev.values['discharge'],8.49)
         self.assertEqual(app.ctrl.readback_snapshot()['fields']['mode'],'sell')
         app.stop()
         self.assertFalse(app.ctrl.armed)

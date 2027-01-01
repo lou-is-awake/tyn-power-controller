@@ -29,6 +29,16 @@ class DashboardTwoChartTests(unittest.TestCase):
         self.assertIn("{at_epoch:now,soc_percent:anchorSoc,src:'Measured now'}",html)
         self.assertIn('x.start_epoch>now',html)
         self.assertIn('s.battery?.soc_percent',html)
+        self.assertIn("measuredPath(soc,'soc_percent',d1,d1.ys,1,'#c5a4ec')",html)
+        self.assertIn('const anchorSoc=Number.isFinite(currentSoc)?currentSoc:null',html)
+        self.assertIn('aligned.get(bucket)[key]=value',html)
+        self.assertIn("const complete=['pv_kw','load_kw','ess_kw','grid_kw'].every(key=>Number.isFinite(sample[key]))",html)
+        self.assertIn('complete ? .92 : .56',html)
+        self.assertIn('data-balance-incomplete="true"',html)
+        self.assertIn('if(!complete)',html)
+        self.assertIn('current=Number.isFinite(currentReserve)?currentReserve:prior?.reserve_percent',html)
+        self.assertIn('Number.isFinite(currentReserve)',html)
+        self.assertNotIn('span:nth-child(',html)
         self.assertIn("['Q4','Battery available to sell'",html)
         self.assertNotIn("'+k+' · '",html)
         record={'decision':{'intent':'self_consume'},'q4_kwh':None,
@@ -176,6 +186,21 @@ class DashboardTwoChartTests(unittest.TestCase):
         self.assertFalse(result['current'])
         self.assertIsNone(result['action'])
 
+    def test_chart_preserves_partial_measured_bins_without_fabricating_balance(self):
+        html=dashboard_html('a'*32).decode()
+        # Grid is optional to the other measured series. The common minute bin
+        # keeps every finite role and marks a missing stream instead of filling it.
+        self.assertIn("for(const [rows,key] of [[pv,'pv_kw'],[load,'load_kw'],[ess,'ess_kw'],[grid,'grid_kw']])",html)
+        self.assertIn("const bucket=Math.round(at/60)*60",html)
+        self.assertIn("aligned.get(bucket)[key]=value",html)
+        self.assertIn("data-balance-incomplete=\"true\"",html)
+        self.assertIn("q.grid_kw===0",html)
+        self.assertIn("Measured zero grid flow · line",html)
+        self.assertIn("Forecast SOC · shaded %",html)
+        self.assertIn("Measured SOC · solid line",html)
+        self.assertIn("const complete=['pv_kw','load_kw','ess_kw','grid_kw'].every",html)
+        self.assertIn("complete ? .92 : .56",html)
+
     def test_grid_meter_zero_and_signed_power_are_chart_only(self):
         endpoint, app = fixture(BASE, dispatch=synthetic_dispatch_settings(),
                                 synthetic_history=True)
@@ -215,8 +240,18 @@ class DashboardTwoChartTests(unittest.TestCase):
     def test_neutral_va_display_uses_not_applicable_without_erasing_blocked_states(self):
         html=dashboard_html('a'*32).decode()
         self.assertIn("const neutral=assessed&&va.action==='self_consume'&&va.reason_code==='neutral_no_supported_economic_action'",html)
-        self.assertIn("neutral?'Not applicable':'Unavailable'",html)
-        self.assertIn("assessed?'Unavailable':'Not evaluated'",html)
+        self.assertIn("Va wait comparison",html)
+        self.assertIn("Current confirmed prices",html)
+        self.assertIn("market.confirmed===true&&count(market.import_aud_kwh)&&count(market.export_aud_kwh)",html)
+        self.assertIn("fmtPrice(market.import_aud_kwh)",html)
+        self.assertNotIn("Why now",html)
+        self.assertIn("toFixed(2)} kWh",html)
+        self.assertIn("neutral?'Not applicable':'Unavailable · no comparison recorded'",html)
+        self.assertIn("Raw decision rationale",html)
+        self.assertIn("Raw decision rationale",html)
+        self.assertIn('metric-label',html)
+        self.assertIn('metric-value',html)
+        self.assertNotIn("no price re-ranking",html)
         # A missing/blocked assessment is still not presented as a neutral
         # economic comparison.
         slot=BASE//300*300
@@ -262,10 +297,10 @@ class DashboardTwoChartTests(unittest.TestCase):
         html = dashboard_html('a'*32).decode()
         for expected in ('id="chart-balance"', 'id="chart-market"',
                          'fixed ±14', 'Price · ¢/kWh', 'NOW',
-                         'Battery SOC · shaded right-side % scale',
-                         'positive import and negative export',
-                         'A true zero remains zero; unavailable intervals remain gaps.',
-                         'Vo is a physical baseline', 'row.start_epoch', 'row.end_epoch',
+                         'Forecast SOC · shaded %',
+                         'forecast physical grid flow (not scheduled trades)',
+                         'A true zero remains visible; unavailable intervals remain gaps.',
+                         'Vo physical baseline', 'row.start_epoch', 'row.end_epoch',
                          'const width=Math.max(.5,x2-x1)'):
             self.assertIn(expected, html)
         self.assertIn("q.grid_kw>0?'#b699e9':q.grid_kw<0?'#d9ca55'", html)

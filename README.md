@@ -1,6 +1,6 @@
-# TYN Power Controller — Version 1.05
+# TYN Power Controller — Version 1.06
 
-> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Version 1.02 is the compatibility hotfix for persisted Version 1.00 settings. Others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime is Version 1.06 (Supervisor version `1.0.6`). The current documentation has been consolidated. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
 TYN automates electricity buying and selling around household priorities the
 owner configures. It uses the home’s basic load profile and lets the owner
@@ -20,7 +20,9 @@ TYN presents two related views:
 - **Va (value)** applies confirmed import and feed-in prices when selecting
   among those opportunities.
 
-A physical opportunity can appear in Vo without Va selecting it. Neither view
+A physical opportunity can appear in Vo without Va selecting it. The operating
+priority is to avoid avoidable grid imports first, then maximize the value of
+captured PV that remains after forecast demand and reserve needs. Neither view
 promises savings, profit, or a particular physical outcome.
 
 ## Who it is for
@@ -32,12 +34,15 @@ inverter, tariff, or retailer optimizer.
 
 ## Known setup and compatibility
 
-TYN consumes operator-configured plant, tariff, weather, and forecast inputs. The package expects the generic entity semantics described in [`tyn/BINDINGS.md`](tyn/BINDINGS.md), including confirmed, aligned import and feed-in price legs. Binding examples are placeholders; configure the local units and time zone in the operator-owned installation.
+TYN consumes operator-configured plant, tariff, weather, and forecast inputs. The package expects the generic entity semantics described in [`tyn/BINDINGS.md`](tyn/BINDINGS.md), including confirmed, aligned import and feed-in price legs. Binding examples are placeholders; configure entity units to match the documented bindings. Local display, schedule and day-boundary behavior currently uses Australia/Sydney; there is no install-time time-zone option. See `tyn/FORECASTER_ADAPTATION.md` before attempting source-level regional changes.
 
 This describes the known configuration shape, not a hardware or regional
 support matrix. Exact inverter model and firmware, electrical topology,
 retailer plan, tariff region, HA/Supervisor version and upstream integration
-versions are not certified here. No production or hardware operation is claimed for this candidate.
+versions are not certified here. The developer previously reported this exact
+Version 1.05 code in use on one installation. That historical report is not
+evidence of Version 1.06 use or hardware qualification; release regression
+tests are synthetic and offline.
 
 The release manifest targets amd64 Home Assistant Supervisor Apps, HA API
 access and Supervisor ingress. It declares no host networking or host port.

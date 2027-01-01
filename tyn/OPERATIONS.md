@@ -1,16 +1,57 @@
-# Operation and troubleshooting — Version 1.01
+# Operation and troubleshooting — Version 1.06
 
 ## Read the dashboard
 
 Vo is the physical volume view: the forecasted energy and plant constraints that make charging or discharging physically available. Va is the value view: how confirmed import and feed-in prices affect selection. A Vo opportunity can exist without Va selecting it. An unselected opportunity is not necessarily an error; inspect the price pair, reserve, SOC, forecast coverage, safety gates, and current inputs.
 
-The two dashboard charts are explanatory. The power-balance chart shows signed forecast/observed quantities with SOC and reserve context. The grid-flow/price chart shows signed grid power if configured and the price legs. `grid_power` is optional and display-only: positive means import, negative means export. A true zero remains zero; missing or stale values are chart gaps. It never supplies a Vo/Va decision input. Forward bars are illustrative physical baseline values, not an actual Va schedule.
+The first operating priority is to avoid avoidable grid imports. After forecast
+household demand and the reserve glide are covered, Va can maximize the value
+of excess captured PV using the existing price, efficiency, wear and margin
+rules. It does not buy energy into the battery merely to replace a sale.
+
+## Q1–Q4 quantities
+
+These quantities are described by the internal keys Q1–Q4:
+
+- **Grid needed (Q1):** forecast grid energy needed to meet demand before the
+  next solar return after available battery inventory is accounted for.
+- **Battery above needs (Q2):** stored battery energy above forecast household
+  demand and reserve through the next solar return. Q2 is a candidate volume,
+  not an unconditional instruction to sell.
+- **Excess solar (Q3):** forecast solar energy that neither household load nor
+  battery charging can absorb.
+- **Battery available to sell (Q4):** the physically qualified subset of Q2.
+  Q4 can never exceed Q2. The remaining Q2−Q4 is conditional and can be sold
+  only when a covered chronological forecast establishes an actual later
+  grid-to-load replacement obligation and confirmed prices support that trade.
+
+Q4 uses timestamped total load and the existing P50 PV forecast as provided;
+it adds no solar uncertainty derating. Planned EV load is simulated in full,
+with PV serving concurrent load first and the battery supplying any remainder.
+For a committed EV plan, the sell-cutoff-plus-five-percentage-points recovery
+target is checked after the EV ends. Without a planned EV, recovery must reach
+that target during the covered next PV cycle. The scheduled reserve glide is
+the discharge floor through the simulation; cutoff plus five is not a new
+floor during the EV. Existing SOC, sell cutoff, export, converter and device
+limits still apply. Overnight AC and other already projected loads remain in
+the timestamped forecast. Actual site load already includes EV; learning
+decomposes it once, and a live meter plus an overlapping plan is not double
+counted.
+
+A displayed **zero** means the covered physical forecast resolved Q4 and no
+Q2 volume qualifies. **Unavailable** means the forecast coverage cannot
+establish Q4. Only unresolved Q4 uses the bounded pure stored-Q2 fallback;
+resolved-zero Q4 instead leaves Q2 conditional on credible replacement cost.
+If conditional price coverage is missing, Va waits for a later confirmed
+cycle. None of these states invalidates the other Vo quantities.
+
+The dashboard names the four questions **Grid needed**, **Battery above needs**, **Excess solar**, and **Battery available to sell**. Q4 describes the chronological next-cycle load and planned-EV obligation plus recovery to the sell cutoff +5 percentage points; resolved zero and unavailable remain different states. The two explanatory charts label measured and forecast flow distinctly. The signed power-balance chart uses kW for supply/use and percent for SOC; the market/grid-flow chart uses kW and ¢/kWh. Missing measured streams stay missing and partial bins are marked; a true measured zero is rendered as zero, not a gap. Measured SOC history is preserved, and forecast SOC shading begins at the measured value at NOW and extends only to the right. The scheduled reserve glide is shown as dashed context and no current reserve value is invented when unavailable. Human-readable legends identify solar, home load, ESS charge/discharge, grid import/export, measured SOC, forecast SOC, reserve glide, and price series. Current confirmed Amber prices remain on the main view; raw Va rationale and hedge/wait comparisons are in Diagnostics. `grid_power` is optional and display-only: positive means import, negative means export. It never supplies a Vo/Va decision input. Forward bars are illustrative physical baseline values, not an actual Va schedule.
 
 A neutral evaluation is distinct from pending, blocked, exception-only preview, and a previous-slot result. Read the same-slot resolver status and executor/readback status separately. A preview is not an authorized controller decision.
 
 ## Safety and degraded inputs
 
-- **SOC:** valid current SOC is needed for physical inventory and control. An available numeric SOC reported within the direct freshness window qualifies directly. The optional same-plant `battery_power` role can provide a bounded freshness proxy for an unchanged but still-valid SOC state; it does not replace the SOC value or its timestamp. If the SOC entity is unavailable or invalid, the proxy does not make it valid.
+- **SOC:** a valid, available numeric SOC is always required for physical inventory and control. A fresh SOC report qualifies directly. If its report ages beyond 120 seconds while the value remains valid and available, a fresh positive `soc_liveness` gateway metric in milliseconds, when explicitly configured, takes precedence over the optional same-plant `battery_power` proxy. A configured but stale or invalid `soc_liveness` metric does not fall back to `battery_power`. If `soc_liveness` is not configured, a fresh valid `battery_power` reading can qualify the held SOC. Neither metric supplies an SOC value or rewrites the actual SOC timestamp; both provide liveness evidence only. No additional polling is introduced.
 - **PV:** missing or stale measured PV suppresses the measured-PV adjustment and learning sample. A valid forecast may still be used; missing measured PV is not converted to zero.
 - **Load and AC:** these feed current load/AC adjustments and qualified profile learning. Stale readings are diagnostic only and do not count as current measurements or trained buckets.
 - **Forecast:** Solcast forecast arrays must contain valid timestamped numeric points. No missing intervals are invented or extrapolated.
@@ -36,7 +77,7 @@ A dated `profile_seed` is a separate optional route. It must match `PROFILE_SEED
 | Startup rejects bindings | Compare exact key set, entity domain, uniqueness, state, unit, timestamps, and forecast attributes with `BINDINGS.md`. |
 | Va is blocked while Vo appears | Check confirmed same-slot Amber buy/FIT pair, grid state, SOC, alarms, authority, and readback. |
 | Profile remains incomplete | Verify full seven-day qualified load/AC coverage and local alignment; stale buckets do not train. |
-| SOC appears stale | Verify the SOC entity is numeric/available and correctly mapped. If using proxy, verify the same-plant battery-power sensor is fresh, in W, and within the documented range. |
+| SOC appears stale | Verify the SOC entity is numeric, available and correctly mapped. If `soc_liveness` is configured, check for a positive millisecond value and a report less than 120 seconds old; that binding takes precedence and an invalid configured metric does not fall back to battery power. If it is omitted, check that the same-plant `battery_power` report is fresh, in W, and within its documented range. Neither proxy refreshes the SOC timestamp. |
 | Chart has a gap | Check whether the optional display binding is absent, stale, or invalid. Do not treat a gap as zero. |
 | Upstream entity is unavailable | Fix the owning integration or mapping. Do not create a substitute helper with a similar name. |
 | Dashboard status differs from device | Compare actual HA state/readback and App log. Dashboard labels or command acknowledgements alone do not prove physical state. |
@@ -49,6 +90,29 @@ On first install or absent/corrupt persisted intent, the App is disarmed. Follow
 
 Validated settings are staged and explicitly applied without disarming the controller. A verified active profile normally has a dirty journal; this is not a pending SAFE release. Applying a valid draft preserves operator intent and the currently verified device profile, invalidates obsolete physical precompute and schedules the next ordinary serialized executor pass. Pending SAFE recovery and stale draft token checks remain.
 
+ARM is the operator's intent to enable controller/manual control. SAFE is a
+physical operating state and can occur while ARM intent remains. When ARM is
+true, the operator may select a manual profile even if economic inputs are
+invalid or unaccepted; automatic decisions remain SAFE until their inputs
+qualify. Manual selections use the same serialized executor and readback path,
+and cannot bypass actual authority/ownership checks, plant faults, off-grid
+restrictions, equipment protections, fixed device limits, SOC reserve rules
+for export, or profile expiry. Standby, charge and export selections expire
+after ten minutes; self-consume remains selected until changed; Automatic
+returns to controller decisions.
+
+Explicit DISARM clears manual selection and requests a final verified SAFE.
+If SAFE is not verified, the release remains pending for retry. Once SAFE is
+verified, the executor relinquishes follow-on writes: heartbeat, wake and
+restart must not reassert SAFE against later external device changes. Durable
+ARM/DISARM intent is retained across restart; a saved ARM is re-evaluated from
+fresh inputs and does not replay an old command or manual profile.
+
 ## Controller health warnings
 
-Version 1.01 records bounded health transitions from existing runtime state. Each category sends one warning when it becomes active and one recovery message when it clears; repeated samples do not repeat either message. The missed-cycle timer follows retained arm intent and controller availability across price rollovers and verified SAFE/re-arm transitions. Explicit disarm resets its grace; recovery requires a newer completed executor Vo/Va cycle. `health_notifications_enabled` controls these transitions and planned-EV overrun warnings independently of `legacy_notifications_retired`, which only covers legacy TYN EV start/stop messages. Configure `notify_target_kind: entity` for `notify.send_message` entity targets (the v1.00 behavior), or `service` for a legacy notify service alias from the HA service catalog; the latter calls only that configured `notify` service with title and message. The external app-running monitor remains responsible for detecting a stopped process. The release adds no HA entities or control gates.
+Version 1.05 records bounded health transitions from existing runtime state. Each category sends one warning when it becomes active and one recovery message when it clears; repeated samples do not repeat either message. The missed-cycle timer follows retained arm intent and controller availability across price rollovers and verified SAFE/re-arm transitions. Explicit disarm resets its grace; recovery requires a newer completed executor Vo/Va cycle. `health_notifications_enabled` controls these transitions and planned-EV overrun warnings independently of `legacy_notifications_retired`, which only covers legacy TYN EV start/stop messages. Configure `notify_target_kind: entity` for `notify.send_message` entity targets (the v1.00 behavior), or `service` for a legacy notify service alias from the HA service catalog; the latter calls only that configured `notify` service with title and message. The external app-running monitor remains responsible for detecting a stopped process. The release adds no HA entities or control gates and does not retain long-term diagnostic history.
+
+
+## Numeric actuator target and readback precision
+
+Version 1.06 canonicalizes numeric device setpoints to at most two decimal places before transmission and uses that same canonical value in authorization and readback comparisons. Positive numeric readback may differ by up to and including 0.01 in native units. Commanded SAFE zero and mode must still match exactly; physical bounds, ownership, authority and other safety checks are unchanged. This is an executor/readback precision correction only; Vo/Va calculations do not change. The repeated fractional-export SAFE/re-arm issue applied to Version 1.05; it is not evidence of Version 1.06 live operation.

@@ -1,9 +1,10 @@
-# IP, authorship, and provenance — Version 1.01
+# IP, authorship, and provenance — Version 1.06
 
 ## Product and recorded human direction
 
-Project and product: TYN Power Controller. Home Assistant
-App slug: `tyn`.
+Project and product: TYN Power Controller. Broader project identity, as
+identified by the developer: Rain Pass Sky Green. Home Assistant App slug:
+`tyn`.
 
 The product requirements automate electricity buying and selling while keeping household load and owner-planned EV/AC use configurable.
 The product distinction between Vo (physical volume) and Va (value-based
@@ -11,7 +12,8 @@ selection), the observe-only default, safety and ownership gates, and the
 requirement for an explicit single-writer handover are part of that
 requirements and architecture record.
 
-This candidate includes generic source and synthetic tests; it contains no installation mappings or household observations.
+This release contains generic source and synthetic tests; it contains no
+installation mappings or household observations.
 
 AI tools assisted implementation and documentation under human direction.
 The release record contains human requirements, architecture decisions,
@@ -30,7 +32,10 @@ Copyright (C) 2026-2027 TYN Power Controller contributors. The licence printed i
 
 This candidate contains site-neutral source, generic examples and synthetic tests. It includes no installation map, household telemetry, credentials, or site identifiers.
 
-Version 1.01 has synthetic offline evidence only and is not hardware commissioned.
+The developer previously reported the exact Version 1.05 code in use on one
+installation. This historical report does not establish use or qualification
+of the Version 1.06 candidate. Release test evidence is synthetic and offline
+and does not qualify general hardware operation.
 
 Use observe-only first, validate entity freshness and device readbacks, back up
 HA, and maintain exactly one writer. Arm only after a human-approved handover.
@@ -41,4 +46,10 @@ law and does not remove rights that cannot legally be excluded.
 
 ## Third-party and naming boundaries
 
-External Home Assistant integrations and services remain independently licensed and operated. No trademark clearance, patent rights, or ownership of external integrations is claimed.
+The developer reports that the internal working name “Kairos” was independently
+selected before they became aware of an unrelated project with that name, and
+that no intellectual property from that project was used. This is an
+attributed developer account, not an independent finding. External Home
+Assistant integrations and services remain independently licensed and
+operated. No trademark clearance, patent rights, or ownership of external
+integrations is claimed.

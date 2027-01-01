@@ -1,4 +1,4 @@
-# Setup and first start — Version 1.01
+# Setup and first start — Version 1.06
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
@@ -16,12 +16,12 @@ Configure upstream integrations independently, then map their Home Assistant ent
 
 - Operator-configured plant telemetry exposed in Home Assistant, including SOC, plant/grid state, alarms, authority, load and PV roles.
 - Confirmed Amber import and feed-in price entities with coherent same-interval attributes.
-- configured PV forecast provider forecast entities and the configured estimate field.
+- Solcast forecast entities and the selected `estimate` field.
 - A BOM weather entity.
 
-These are entity-source expectations, not a bundled integration or general compatibility certification. `BINDINGS.md` lists each role, required domain, unit/value expectations, and whether it is optional. Optional fallback weather and environment roles may be omitted. Do not substitute guessed or similarly named entities.
+This release uses Australia/Sydney for local display, schedule and day-boundary behavior. There is no install-time time-zone option. `ForecastSettings.timezone_name` is a source-level setting with an Australia/Sydney default; changing that field alone does not change all fixed Sydney consumers. These are entity-source expectations, not a bundled integration or general compatibility certification. `BINDINGS.md` lists each role, required domain, unit/value expectations, and whether it is optional. Optional fallback weather and environment roles may be omitted. Do not substitute guessed or similarly named entities.
 
-The App configuration schema includes nine options:
+The App configuration schema includes eleven options:
 
 | Option | Default | Purpose |
 |---|---|---|
@@ -31,13 +31,25 @@ The App configuration schema includes nine options:
 | `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
 | `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
 | `profile_seed` | `"{}"` | JSON string for optional validated profile import |
-| `ev_reporting_enabled` | `false` | Retained for v1 configuration compatibility; Version 1.01 does not publish the duplicate TYN EV sensor |
+| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.06 does not publish a TYN EV sensor |
 | `legacy_notifications_retired` | `false` | Notification migration guard |
 | `health_notifications_enabled` | `true` | Independent health and planned-EV overrun notifications |
 | `notify_service` | `""` | Optional HA notification service name |
 | `notify_target_kind` | `entity` | `entity` for a native `notify.*` entity (uses `notify.send_message`); `service` for a legacy service alias such as `notify.example_mobile` |
 
-For initial startup, provide all 22 required native roles. Eight optional roles are `fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, and `ev_energy`. EV power and cumulative energy must be supplied together; grid power is for charts only. Keep control and legacy maps `{}` for a clean, observe-only install. Health notifications use their own option and the configured `notify_service`; they do not retire or replace the independent native EV start/stop notification owner. Keep `notify_target_kind: entity` for the v1.00 default. Set it to `service` only when the configured alias is an item in HA's notify service catalog rather than a `notify.*` entity. The service path is restricted to the configured `notify` alias and receives only `title` and `message`.
+For initial startup, provide all 22 required native roles. Nine optional roles are `fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, `ev_energy`, and `soc_liveness`. EV power and cumulative energy must be supplied together; grid power is for charts only. `battery_power` and `soc_liveness` are independent optional evidence paths for qualifying a valid held SOC; neither supplies an SOC value. Keep control and legacy maps `{}` for a clean, observe-only install. Health notifications use their own option and the configured `notify_service`; they do not retire or replace the independent native EV start/stop notification owner. Keep `notify_target_kind: entity` for the v1.00 default. Set it to `service` only when the configured alias is an item in HA's notify service catalog rather than a `notify.*` entity. The service path is restricted to the configured `notify` alias and receives only `title` and `message`.
+
+For actual EV metering, use the normal upstream charger/circuit instantaneous
+power entity and its companion cumulative energy entity. Power accepts W or
+kW; cumulative energy accepts Wh or kWh. Configure both for session energy
+and live-load decomposition. If the charger only exposes power, an existing
+independently owned HA integration may supply cumulative energy after you
+verify its source, unit and cumulative behavior. Do not infer power from whole
+home load minus AC, create a duplicate TYN sensor, or estimate actual session
+energy from a plan. The pair is optional for EV-free setups; without it,
+planning continues and actual EV session measurement is marked unavailable.
+A valid unchanged power reading and a real zero are different from unavailable
+data.
 
 Examples in `native_bindings.example.json` use placeholders. Replace them with actual entity IDs after inspection. Do not commit real IDs or site-specific profile data.
 
@@ -60,12 +72,12 @@ The package declares amd64, Python 3.12 slim pinned in `Dockerfile`, Home Assist
 
 A clean install may leave `profile_seed` as `{}`; it learns forward from its own independently qualified observations. If upgrading an existing App whose previously verified 24-hour helper profile has no date/completeness metadata in App storage, an operator can supply one private `profile_seed` in **Configuration**. This is one small summary import; TYN does not request 168 history rows repeatedly or increase normal polling.
 
-The seed must contain exactly the schema shown in `PROFILE_SEED.example.json`: `schema` = `tyn.load-profile.v1`; `window_start` and `window_end` as offset-bearing ISO datetimes at local midnight exactly seven Sydney calendar days apart; `completed_at` as the actual Recorder automation completion timestamp; `hourly_mean_kw` as the exact 24 hourly base means in kW; and `evidence` with `source` = `recorder.get_statistics`, `hourly_records` = `168`, `complete` and `aligned` = `true`, the actual automation `trace_ref`, `statistic_ids` keyed as `home_ex_ev` and `ac`, and formula `max(0, home_ex_ev_mean_kw - max(0, ac_mean_kw - 0.012))`. The completion timestamp must not be future-dated or more than eight days old when first applied. The code validates the schema, seven-day boundaries, completion age, 24 finite 0–20 kW values, evidence fields, and one-time digest. It cannot independently prove an external Recorder trace, so the supplied `trace_ref` and statistic IDs must point to the actual complete automation run.
+The seed uses Australia/Sydney local midnights and must contain exactly the schema shown in `PROFILE_SEED.example.json`: `schema` = `tyn.load-profile.v1`; `window_start` and `window_end` as offset-bearing ISO datetimes at local midnight exactly seven Sydney calendar days apart; `completed_at` as the actual Recorder automation completion timestamp; `hourly_mean_kw` as the exact 24 hourly base means in kW; and `evidence` with `source` = `recorder.get_statistics`, `hourly_records` = `168`, `complete` and `aligned` = `true`, the actual automation `trace_ref`, `statistic_ids` keyed as `home_ex_ev` and `ac`, and formula `max(0, home_ex_ev_mean_kw - max(0, ac_mean_kw - 0.012))`. The completion timestamp must not be future-dated or more than eight days old when first applied. The code validates the schema, seven Sydney calendar-day boundaries, completion age, 24 finite 0–20 kW values, evidence fields, and one-time digest. A DST transition can make the seven-day UTC interval 167 or 169 hours while the seed still requires 168 records; such a seed is not accepted. Do not invent or pad an hour. It cannot independently prove an external Recorder trace, so the supplied `trace_ref` and statistic IDs must point to the actual complete automation run.
 
 Use the exact 24 helper means only when the existing Recorder automation trace proves a complete aligned seven-day window and the helper values equal that trace’s result. Convert stored W values to kW without rounding beyond the existing profile precision. Paste the object in `profile_seed`; leave all other migrated options alone. On first valid application, TYN atomically writes only `profile_kw`, `profile_window_end`, `profile_as_of`, and a digest/provenance receipt to its own `/data` state. Existing policy preferences, adaptive state, EV settings and current session fields are retained. Restart with the same field is idempotent; a different second seed or a seed replacing an already dated profile is rejected. After the receipt is confirmed in the App log/dashboard and the profile is marked complete, clear `profile_seed` back to `{}` in Configuration; the stored receipt and profile remain. Invalid, partial, misaligned, stale, future, or non-finite seeds do not silently fall back to a sample profile.
 
 
 
-## Version 1.01 upgrade
+## Upgrade from Version 1.05
 
-Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The new native EV meter bindings are optional and are not added automatically; configure `ev_power` and `ev_energy` together only when a native meter is available. Existing external EV meter/session/notification automations remain independently owned.
+Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The optional native EV meter bindings are not inserted automatically into an existing `native_bindings` object; configure `ev_power` and `ev_energy` together only when established upstream meter entities are available. Existing external EV meter/session/notification automations remain independently owned. `soc_liveness` is also optional and is not added automatically. First-run and restart ARM intent remains durable; saved ARM is re-evaluated through SAFE and current authority checks rather than replaying an old command.

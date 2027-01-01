@@ -271,7 +271,11 @@ class IndependentSafety(unittest.TestCase):
                           ('soc',row(BASE+30,70,'%'))])
         self.assertTrue(app.ctrl.armed)
         self.assertEqual(app.ctrl.dev.read('mode'),'sell')
-        self.assertEqual(app.ctrl.dev.log,before)
+        # The refreshed physical plan can change positive power by more than
+        # the gateway's newly explicit ±0.01 readback tolerance. It must
+        # transition under authority without falling through SAFE.
+        self.assertTrue(app.ctrl.dev.log[:len(before)]==before)
+        self.assertNotEqual(app.ctrl.reason,'SAFE_VERIFIED')
 
     def test_ordinary_telemetry_entry_releases_external_mode_mismatch_before_economics(self):
         # Stop the periodic watcher to isolate the early ordinary-dispatch
@@ -627,11 +631,13 @@ class IndependentSafety(unittest.TestCase):
         worker=threading.Thread(target=lambda:result.append(c.heartbeat_check(time.monotonic())))
         worker.start()
         time.sleep(.03)
-        new_target=type(c.last_intended_target)(mode='buy',export=0.,pcs=12.,charge=16.8,discharge=19.2)
+        new_target=type(c.last_intended_target)(mode='buy',export=0.,pcs=12.,
+            charge=min(16.8,c.dispatch.site_import_kw),discharge=0.)
         c.generation+=1
         c.last_intended_target=new_target
         c.last_intended_backup=5.
-        c.dev.values.update(mode='buy',export=0.,pcs=12.,charge=16.8,discharge=19.2,backup=5.)
+        c.dev.values.update(mode='buy',export=0.,pcs=12.,
+            charge=min(16.8,c.dispatch.site_import_kw),discharge=0.,backup=5.)
         c.authorization=replace(c.authorization,generation=c.generation,target=new_target)
         c.intent_hard_deadline_mono=time.monotonic()+5.
         c.intent_deadline_mono=c.intent_hard_deadline_mono
