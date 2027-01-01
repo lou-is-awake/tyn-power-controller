@@ -137,6 +137,24 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         self.assertIn('selected_intent', fetched)
         self.assertEqual(fetched['execution']['stage'], 'authorized_profile')
 
+    def test_upgrade_reads_v100_saved_settings_after_native_ev_replacement(self):
+        app = self._fake_app()
+        adapter = NativeDashboardRuntime(app)
+        row = app.j.db.execute("SELECT payload FROM app_settings WHERE id=1").fetchone()
+        saved = json.loads(row[0])
+        saved["forecast"].update(ev_detection_threshold_kw=5.5, ev_detection_hold_seconds=60.0)
+        saved["forecast"]["ev_power_cap_kw"] = 6.5
+        saved["ev_calibration"]["charger_a"] = 24.0
+        with app.j.db:
+            app.j.db.execute("UPDATE app_settings SET revision=9,payload=? WHERE id=1",
+                             (json.dumps(saved),))
+        upgraded = NativeDashboardRuntime(app)
+        self.assertEqual(upgraded.settings_revision, 9)
+        self.assertEqual(upgraded.source.settings.ev_power_cap_kw, 6.5)
+        self.assertEqual(upgraded.active_calibration["charger_a"], 24.0)
+        self.assertEqual(upgraded.source.policy, adapter.source.policy)
+        self.assertFalse(upgraded.app.ctrl.armed)
+
     def test_settings_draft_token_rejects_stale_stage_and_apply(self):
         app = self._fake_app()
         adapter = NativeDashboardRuntime(app)

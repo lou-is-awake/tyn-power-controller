@@ -1,3 +1,7 @@
+# TYN Power Controller — Version 1.02
+
+Compatibility hotfix to Version 1.01 (Supervisor 1.0.2): loading saved Version 1.00 settings now ignores the two obsolete EV detector-only preferences, without discarding other settings or history.
+
 # TYN Power Controller — Version 1.01
 
 Maintenance release based on public GitHub commit `76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0`.

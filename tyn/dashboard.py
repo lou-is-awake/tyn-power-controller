@@ -846,6 +846,10 @@ class NativeDashboardRuntime:
         data=json.loads(raw)
         p=dict(data["policy"]);p["blocks"]=tuple(tuple(x) for x in p["blocks"])
         f=dict(data["forecast"])
+        # Version 1.00 persisted these detector-only preferences. Native EV
+        # metering supersedes them; ignore only retired keys, never other settings.
+        f.pop("ev_detection_threshold_kw",None)
+        f.pop("ev_detection_hold_seconds",None)
         for k in ("base_load_profile_kw","pv_shading_horizon_azimuth_deg","pv_shading_horizon_altitude_deg","ac_schedule_rules"):
             f[k]=tuple(tuple(x) if isinstance(x,list) else x for x in f.get(k,()))
         policy=Policy(**p);settings=ForecastSettings(**f)

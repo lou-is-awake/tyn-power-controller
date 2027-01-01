@@ -1,6 +1,6 @@
-# TYN Power Controller — Version 1.01
+# TYN Power Controller — Version 1.02
 
-> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. This Version 1.01 package is an offline source candidate and is not commissioned. Others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Version 1.02 is the compatibility hotfix for persisted Version 1.00 settings. Others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
 TYN automates electricity buying and selling around household priorities the
 owner configures. It uses the home’s basic load profile and lets the owner

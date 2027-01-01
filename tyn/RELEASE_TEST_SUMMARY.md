@@ -1,3 +1,7 @@
+# Version 1.02 verification
+
+Added a persisted Version 1.00 settings upgrade regression to the existing suite. The prior Version 1.01 verification is retained below.
+
 # Version 1.01 offline verification
 
 Baseline: public GitHub repository `https://github.com/lou-is-awake/tyn-power-controller`, exact commit `76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0`.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Version 1.02 — persisted-settings compatibility hotfix
+
+- Ignore only the two retired EV detector keys when loading saved Version 1.00 forecast settings. Preserve revision, calibration, policy, and all other settings and history.
+- No changes to control, VoVa, forecast logic or meter handling. Supervisor machine version 1.0.2.
+
 ## Version 1.01 — EV meter and health warning maintenance release
 
 - Replace duplicate load-minus-AC EV detection and internal EV energy integration with optional native EV power and cumulative energy bindings. Normalize W/kW and Wh/kWh, preserve valid zero/unchanged reports, expose unavailable/reset gaps, and retain EV planning and forecast behavior.

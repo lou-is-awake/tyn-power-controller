@@ -1,6 +1,6 @@
 name: TYN Power Controller
 slug: tyn
-version: "1.0.1"
+version: "1.0.2"
 description: TYN Power Controller plans electricity buying and selling using configured load, EV and AC forecasts.
 arch:
   - amd64

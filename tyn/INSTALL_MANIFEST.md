@@ -1,6 +1,6 @@
-# Install manifest — TYN Power Controller — Version 1.01
+# Install manifest — TYN Power Controller — Version 1.02
 
-Human-facing release: Version 1.01. Home Assistant manifest version: `1.0.1` (machine-readable semantic version).
+Human-facing release: Version 1.02. Home Assistant manifest version: `1.0.2` (machine-readable semantic version).
 
 - Repository root: `repository.yaml`; Supervisor App folder and slug: `tyn`.
 - Target architecture: amd64.
