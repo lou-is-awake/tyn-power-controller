@@ -1,7 +1,7 @@
 name: TYN Power Controller
 slug: tyn
 version: "1.0.0"
-description: Rain Pass Sky Green energy controller; guarded forecast and dispatch; observe-only until explicit ownership handover
+description: TYN Power Controller automates household electricity buying and selling using configured load, EV and AC forecasts.
 arch:
   - amd64
 startup: application
