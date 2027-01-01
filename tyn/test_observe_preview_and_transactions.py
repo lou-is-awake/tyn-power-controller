@@ -22,6 +22,17 @@ import executor
 BASE=int(stamp('2026-12-04T12:00:00+11:00'))
 
 class ObservePreviewAndTransactions(TestCase):
+    def cover_forward_sell_prices(self,app):
+        for role,value in (('buy',.30),('fit',.20)):
+            market=dict(app.source.cache[role])
+            attrs=dict(market['attributes'])
+            attrs['forecast']=[dict(time=iso(BASE+offset),value=value)
+                               for offset in range(0,48*3600+1,300)]
+            market['attributes']=attrs
+            market['state']=str(value)
+            app.source.cache[role]=market
+        app._refresh_read_only_preview(app.peer.t)
+
     def make_app(self):
         endpoint,app=fixture(BASE,dispatch=None,synthetic_history=True)
         install_initial_states(endpoint,app)
@@ -33,6 +44,7 @@ class ObservePreviewAndTransactions(TestCase):
     def test_real_native_provider_disarmed_runtime_publishes_pure_vova_preview(self):
         _,app=self.make_app()
         app.connect(reconcile_safe=False)
+        self.cover_forward_sell_prices(app)
         ui=NativeDashboardRuntime(app).state()
         json.dumps(ui,allow_nan=False)
         self.assertIn('vo_precompute',ui['timing'])

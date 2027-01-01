@@ -1,5 +1,19 @@
 # Changelog
 
+## Version 1.05 — Q4 recovery qualification and preserved ARM release fix
+
+- Compute Q4 from Q2 less the minimum extra retained inventory needed to serve planned next-cycle load without avoidable grid import and recover to the sell cutoff plus five points after committed EV charging.
+- Keep Q4 unavailable distinct from resolved zero when forecast coverage cannot establish the result; preserve the existing Q4 deadline and Va price/physical guards.
+- Preserve 1.04 manual ARM through price rollover, durable DISARM writer release, and transient health-warning debounce. Remove Q4-only near-dusk gate while retaining Q1–Q3 and prior Q2 stage behavior.
+- Anchor SOC fill at measured NOW and forecast only to the right; keep history and recorder unchanged.
+
+## Version 1.04 — operator ARM and release correction
+
+- Separate operator ARM intent from temporary executor authority so manual profiles remain available in SAFE and through incomplete price intervals, while enforcing physical guards, serial device writes and readback.
+- Keep manual profiles through Amber rollover or missing pairs until the existing timer expires or a genuine physical protection requires SAFE.
+- Persist verified operator DISARM release; retry an unverified final SAFE and stop heartbeat, wake and restart reconciliation writes after release.
+- Debounce transient verified SAFE transitions in health warnings.
+
 ## Version 1.03 — held SOC liveness
 
 - Use an explicitly configured native gateway communication metric as alternative evidence for a valid held SOC; retain direct SOC and the existing 120-second lease. No new polling or control logic. Existing installs without the optional binding retain the battery-power proxy.

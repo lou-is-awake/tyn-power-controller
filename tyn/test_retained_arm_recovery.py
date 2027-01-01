@@ -169,6 +169,92 @@ class RetainedArmRecovery(unittest.TestCase):
         self.assertTrue(app.arm_requested)
         self.assertIsNotNone(app.ctrl.authorization)
 
+    def test_manual_profile_survives_missing_price_pair_and_rollovers_until_expiry(self):
+        app=self.start()
+        until=app.manual_dispatch('export_pv')
+        self.assertEqual(app.ctrl.dev.read('mode'),'sell')
+        self.assertEqual(app.ctrl.dev.read('export'),10.0)
+        app.source.cache['buy']={};app.source.cache['fit']={}
+        # Cross two ordinary price slots with no accepted pair. The explicit
+        # manual choice remains active and doesn't enter the Vo/Va planner.
+        app.peer.t=until-1
+        for key,value,unit in (('remote','on',None),('grid','On Grid',None),
+                               ('running','Normal',None),('alarms','No Alarm',None),
+                               ('soc',70,'%')):
+            fresh=row(until-1,value,unit) if unit else row(until-1,value)
+            app.source.cache[key]=fresh
+            app.peer.states[app.source.ids[key]]=fresh
+        writes=len(app.ctrl.dev.log)
+        app.ctrl.tick();self.assertTrue(app.ctrl.heartbeat_check())
+        self.assertEqual(app.ctrl.dev.read('mode'),'sell')
+        self.assertEqual(len(app.ctrl.dev.log),writes)
+        self.assertTrue(app.arm_requested)
+        # Its own ten minute deadline still applies and returns the device to
+        # verified SAFE without changing operator ARM intent.
+        app.peer.t=until
+        app.ctrl.heartbeat_check()
+        self.assertEqual(app.ctrl.dev.read('mode'),'self')
+        self.assertIsNone(app.ctrl.manual_authority)
+        self.assertTrue(app.arm_requested)
+
+    def test_verified_disarm_releases_writer_and_heartbeat_never_reasserts_safe(self):
+        app=self.start()
+        app.manual_dispatch('export_pv')
+        app.ctrl.release()
+        self.assertTrue(app.ctrl.released)
+        self.assertFalse(app.arm_requested)
+        writes=len(app.ctrl.dev.log)
+        # Model an operator changing the inverter after TYN's final verified
+        # SAFE. Heartbeat, executor wake and shutdown must leave it untouched.
+        app.ctrl.dev.values['mode']='sell';app.ctrl.dev.values['export']=4.0
+        self.assertTrue(app.ctrl.heartbeat_check())
+        app.ctrl.tick()
+        app.wake({})
+        self.assertEqual(len(app.ctrl.dev.log),writes)
+        self.assertEqual(app.ctrl.dev.read('mode'),'sell')
+        app.stop()
+        self.assertEqual(len(app.ctrl.dev.log),writes)
+
+    def test_verified_disarm_receipt_survives_restart_without_safe_replay(self):
+        with tempfile.TemporaryDirectory() as td:
+            path=td+'/state.sqlite3'
+            endpoint,app=fixture(BASE,path,dispatch=synthetic_dispatch_settings(),synthetic_history=True)
+            install_initial_states(endpoint,app);app.connect();app.ctrl.arm()
+            app.safe(operator_release=True)
+            self.assertTrue(app.release_complete)
+            app.stop()
+            endpoint,restarted=fixture(BASE+1,path,dispatch=synthetic_dispatch_settings(),synthetic_history=True)
+            install_initial_states(endpoint,restarted)
+            restarted.ctrl.dev.values['mode']='sell'
+            restarted.ctrl.dev.values['export']=3.0
+            self.addCleanup(lambda:None if restarted.closed else restarted.stop())
+            restarted.connect()
+            self.assertTrue(restarted.release_complete)
+            self.assertTrue(restarted.ctrl.released)
+            self.assertEqual(restarted.ctrl.dev.log,[])
+            self.assertEqual(restarted.ctrl.dev.read('mode'),'sell')
+            restarted.stop()
+            self.assertEqual(restarted.ctrl.dev.log,[])
+
+    def test_failed_disarm_safe_retries_until_verified_then_releases_writer(self):
+        app=self.start();device=app.ctrl.dev
+        app.manual_dispatch('export_pv')
+        app.ctrl.dev=FailWrites(device)
+        app.ctrl.release()
+        self.assertFalse(app.arm_requested)
+        self.assertTrue(app.ctrl.release_pending)
+        self.assertTrue(app.ctrl.safety_pending)
+        app.ctrl.dev=device
+        self.assertTrue(app.ctrl.heartbeat_check())
+        self.assertTrue(app.ctrl.released)
+        self.assertFalse(app.ctrl.release_pending)
+        self.assertEqual(device.read('mode'),'self')
+        writes=len(device.log)
+        device.values['mode']='sell';device.values['export']=2.0
+        app.ctrl.heartbeat_check();app.ctrl.tick();app.wake({})
+        self.assertEqual(len(device.log),writes)
+        self.assertEqual(device.read('mode'),'sell')
+
     def test_durable_disarm_first_start_and_invalid_start_remain_disarmed(self):
         with tempfile.TemporaryDirectory() as td:
             path=td+'/state.sqlite3'

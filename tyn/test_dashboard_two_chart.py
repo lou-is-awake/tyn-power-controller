@@ -24,6 +24,21 @@ def timing(slot, status='vova_complete', *, read_only=False):
 
 
 class DashboardTwoChartTests(unittest.TestCase):
+    def test_soc_fill_anchors_at_measured_now_and_forecasts_only_to_right(self):
+        html=dashboard_html('a'*32).decode()
+        self.assertIn("{at_epoch:now,soc_percent:anchorSoc,src:'Measured now'}",html)
+        self.assertIn('x.start_epoch>now',html)
+        self.assertIn('s.battery?.soc_percent',html)
+        self.assertIn("['Q4','Battery available to sell'",html)
+        self.assertNotIn("'+k+' · '",html)
+        record={'decision':{'intent':'self_consume'},'q4_kwh':None,
+                'q4_status':'unavailable','q4_reason':'synthetic incomplete horizon',
+                'deadlines':{}}
+        quantities=NativeDashboardRuntime._decision_fields(None,record)['quantities']
+        self.assertEqual(quantities['Q4']['kwh'],None)
+        self.assertEqual(quantities['Q4']['status'],'unavailable')
+        self.assertEqual(quantities['Q4']['reason'],'synthetic incomplete horizon')
+
     def test_va_projection_current_neutral_is_evaluated_not_unavailable(self):
         slot = BASE//300*300
         record = {'decision': {'intent': 'self_consume',

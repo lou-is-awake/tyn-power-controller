@@ -105,6 +105,9 @@ class HealthWarningTests(unittest.TestCase):
         app.ctrl.last_dispatch_error='RuntimeError: injected prior command failure'
         app._update_health_warnings(next_t+1)
         active=app.j.db.execute("SELECT active FROM health_warning_state WHERE category='command_readback_safe_or_release_failure'").fetchone()
+        self.assertEqual(active,(-1,))  # transient SAFE/readback reconciliation is debounced
+        app._update_health_warnings(next_t+31)
+        active=app.j.db.execute("SELECT active FROM health_warning_state WHERE category='command_readback_safe_or_release_failure'").fetchone()
         self.assertEqual(active,(1,))
         app.ctrl.tick()  # actual SAFE readback is the recovery evidence
         self.assertIsNone(app.ctrl.last_dispatch_error)

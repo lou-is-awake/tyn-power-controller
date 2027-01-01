@@ -77,10 +77,6 @@ class OwnedController(Controller):
                     a.persistence_fault=True
                     raise RuntimeError('persistence unavailable')
             a.preflight(True)
-            super().arm()
-            # Operator intent is separate from currently authorized economic
-            # execution. A transient failure can clear Controller.armed while
-            # this explicit request remains eligible for guarded recovery.
             try:
                 a.j.set_arm_requested(True)
             except (sqlite3.Error,OSError):
@@ -90,6 +86,10 @@ class OwnedController(Controller):
                 self.safe_now('arm intent persistence failed')
                 raise RuntimeError('operator arm intent could not be persisted')
             a.arm_requested=True
+            a.release_complete=False
+            self.released=False
+            self.release_pending=False
+            super().arm()
             a.arm_recovery_waiting=False
             a.arm_recovery_key=None
             LOGGER.info('authority_change at_utc=%s event=operator_arm_requested',
@@ -144,10 +144,12 @@ class Runtime:
             # A saved ARM is only a request to repeat ordinary startup
             # reconciliation. It never restores an authorization or target.
             self.arm_requested=self.j.arm_requested()
+            self.release_complete=bool(not self.arm_requested and self.j.disarm_released())
         except (sqlite3.Error,ValueError,TypeError,OSError):
             # Missing/invalid persistence is fail-disarmed. Do not infer an
             # arm request from migrated settings or other application state.
             self.arm_requested=False
+            self.release_complete=False
         if hasattr(peer,'attach'):peer.attach(self.j.db)
         self.source=Source(peer,{k:eid(k) for k in ROLES},policy,inputs,lambda:peer.t)
         # Optional native EV metering is read-only and remains independent of
@@ -195,6 +197,7 @@ class Runtime:
                 self.d['handover']=[seed['session_start'],seed['meter_baseline']]
             self.local.save()
         self.ctrl=OwnedController(device or Fake(),self.j,lambda:peer.t,self.controller_observe,self.source,self.dispatch)
+        self.ctrl.released=self.release_complete
         self.ctrl.owner=self
         self.ctrl.lock=self.guard
         self.beat=DispatchLoop(self.ctrl)
@@ -226,12 +229,22 @@ class Runtime:
         # the same still-valid manual timer is re-evaluated. Other safety faults
         # revoke the timer immediately.
         preserve_manual=('market authority' in str(reason) or 'confirmed price interval' in str(reason))
-        if not preserve_manual:
+        if 'manual profile expired' in str(reason):
+            self.d['manual_mode']='auto';self.d.pop('manual_until',None)
+        elif not preserve_manual:
             self.d.pop('manual_mode',None);self.d.pop('manual_until',None)
         if verified:
             self.unclaimed=False
             self.errors.pop('release',None)
             self.errors.pop('takeover',None)
+            if self.ctrl.release_pending is False and self.ctrl.released:
+                self.release_complete=True
+                try:self.j.mark_disarm_released()
+                except (sqlite3.Error,OSError):
+                    self.persistence_fault=True
+                    self.errors['release_persistence']='operator release receipt unavailable'
+                else:
+                    self.errors.pop('release_persistence',None)
         else:self.errors['release']='SAFE_PENDING: '+str(reason)
     def _log_confirmed_cycle(self):
         """Emit one bounded, value-only operational summary per confirmed pair."""
@@ -309,30 +322,29 @@ class Runtime:
     def manual_dispatch(self,mode):
         if mode not in ('auto','self','standby','charge_pv','export_pv'):
             raise ValueError('manual mode')
-        if mode in ('standby','charge_pv','export_pv'):
-            if not self.online or not self.ctrl.armed:raise RuntimeError('manual dispatch requires connected armed runtime')
-        if self.ctrl.armed:
-            # Every new transition begins from verified SAFE. Keep the existing
-            # arm only after readback succeeds; the following executor pass
-            # independently validates this manual/automatic request.
-            if not self.ctrl.safe_now('manual/dispatch selection preflight',keep_armed_after_verified=True):
-                raise RuntimeError('SAFE pending; manual request not applied')
+        if not self.online or not self.arm_requested:
+            raise RuntimeError('Manual dispatch blocked: explicit operator ARM is required.')
+        if self.ctrl.released or self.ctrl.release_pending:
+            raise RuntimeError('Manual dispatch blocked: explicit DISARM release is complete or pending.')
+        if mode=='auto':
+            if self.ctrl.manual_authority is not None or self.ctrl.armed:
+                if not self.ctrl.safe_now('manual automatic selected',keep_armed_after_verified=True):
+                    raise RuntimeError('Automatic selection blocked: SAFE readback is pending.')
+            self.d['manual_until']=0.
+            self.d['manual_mode']='auto'
+            self.local.save()
+            return 0.0
         if mode in ('standby','charge_pv','export_pv'):
             if self.d.get('manual_mode')==mode and float(self.d.get('manual_until',0.))>self.peer.t:
-                pass
-            else:self.d['manual_until']=self.peer.t+600.
-        else:self.d['manual_until']=0.
+                until=float(self.d['manual_until'])
+            else:until=self.peer.t+600.
+        else:until=0.
+        self.ctrl.manual_select(mode,until)
+        self.d['manual_until']=until
         self.d['manual_mode']=mode
-        if self.ctrl.armed:
-            self.preflight()
-            self.dispatching=True
-            try:self.beat.poll(True)
-            except INVALID+(sqlite3.Error,):
-                self.ctrl.armed=False;self.pending=True
-            finally:self.dispatching=False
-            if self.pending:self.safe()
+        self.j.mark(True,'owned manual '+mode)
         self.local.save()
-        return float(self.d.get('manual_until',0.0))
+        return until
     @serial
     def temporary_ac_override(self,mode,enabled):
         if mode not in ('heat','cool','sustain') or type(enabled) is not bool:
@@ -402,7 +414,7 @@ class Runtime:
         self.ctrl.cache=None
         # Observe-only installs do not issue device writes. A verified handover
         # enters commissioning and performs the existing unconditional SAFE path.
-        if reconcile_safe:
+        if reconcile_safe and not self.release_complete:
             self.safe()
         self.step(self.peer.t)
     @serial
@@ -418,7 +430,8 @@ class Runtime:
                 # Persistence fault remains visible and blocks later arm.
                 self.persistence_fault=True
                 LOGGER.warning('operator_intent_persist_failed event=explicit_disarm')
-        return self.ctrl.safe_now('runtime SAFE request')
+            self.d.pop('manual_mode',None);self.d.pop('manual_until',None)
+        return self.ctrl.safe_now('runtime SAFE request',release_after_verified=operator_release)
     def gap(self,t):
         self.missing=t if self.missing is None else min(t,self.missing)
         try:
@@ -433,7 +446,7 @@ class Runtime:
         # Release an active forced profile while its observed authority is still
         # available; on an outage, safe() records recovery pending and never
         # blind-writes. Clear session authority only after that attempt.
-        if self.ctrl.armed or self.pending or self.j.dirty():
+        if not self.ctrl.released and (self.ctrl.armed or self.pending or self.j.dirty()):
             self.safe()
         self.d.pop('manual_mode',None);self.d.pop('manual_until',None)
         # Clear process-local authority, but retain the durable operator
@@ -466,7 +479,7 @@ class Runtime:
             try:
                 if self.online:
                     try:
-                        if self.ctrl.armed or self.pending or self.j.dirty():self.safe()
+                        if not self.ctrl.released and (self.ctrl.armed or self.pending or self.j.dirty()):self.safe()
                     finally:self.disconnect()
             finally:
                 self.closed=True
@@ -911,9 +924,11 @@ class Runtime:
             reason=str(self.ctrl.reason or '')
             try:reserve_recovery=reason=='reserve recovery' and self.j.latch() and self.ctrl.last_intended_target is not None
             except sqlite3.Error:reserve_recovery=False
-            invalid_dispatch_authority=bool(not self.online or not self.ctrl.writer_owned or
-                not self.ctrl.armed or self.ctrl.safety_pending or not plant.remote or
-                plant.grid=='unknown' or not plant.healthy or not current_price)
+            manual_active=self.ctrl.manual_authority is not None
+            invalid_dispatch_authority=bool(not manual_active and (
+                not self.online or not self.ctrl.writer_owned or not self.ctrl.armed or
+                self.ctrl.safety_pending or not plant.remote or plant.grid=='unknown' or
+                not plant.healthy or not current_price))
             conditions={
                 'arm_or_authority_loss':bool(self.arm_requested and
                     (not self.online or not self.ctrl.writer_owned or
@@ -926,7 +941,9 @@ class Runtime:
                 'settings_or_persistence_failure':bool(self.persistence_fault or
                     'settings' in self.errors or 'recorder' in self.errors),
             }
-            events=monitor.update(conditions,t,{'forced_dispatch_during_authority_failure':60.})
+            events=monitor.update(conditions, t, {
+                'forced_dispatch_during_authority_failure':60.,
+                'command_readback_safe_or_release_failure':30.})
             for event in events:
                 LOGGER.warning('health_transition at_utc=%s category=%s active=%s',
                     datetime.fromtimestamp(t,timezone.utc).isoformat(),event['category'],

@@ -226,9 +226,19 @@ class HAAppTests(unittest.TestCase):
                 self.assertTrue(adjustment['adaptive_qualified'])
                 self.assertAlmostEqual(adjustment['raw_p50_kw'],3.2)
                 self.assertAlmostEqual(adjustment['adaptive_reduction'],.7)
-                expected=round(adjustment['raw_p50_kw']*adjustment['shade_factor']*
-                               (1-adjustment['adaptive_reduction']),7)
-                self.assertAlmostEqual(adjustment['effective_pv_kw'],expected,places=7)
+                # Metadata exposes each factor rounded to seven decimals,
+                # while effective PV is rounded once after multiplying the
+                # unrounded factors. Bound that intermediate-rounding error
+                # from the three half-ULP terms plus the two final roundings.
+                raw=adjustment['raw_p50_kw']
+                shade=adjustment['shade_factor']
+                reduction=adjustment['adaptive_reduction']
+                expected=round(raw*shade*(1-reduction),7)
+                half_ulp=.5e-7
+                rounding_bound=half_ulp*(abs(shade*(1-reduction))+
+                    abs(raw*(1-reduction))+abs(raw*shade))+1e-7+1e-12
+                self.assertLessEqual(abs(adjustment['effective_pv_kw']-expected),
+                                     rounding_bound)
                 self.assertEqual(adjustment['adaptive_qualification'],'qualified')
                 self.assertFalse(app.ctrl.armed)
                 self.assertEqual(app.ctrl.dev.log,[])

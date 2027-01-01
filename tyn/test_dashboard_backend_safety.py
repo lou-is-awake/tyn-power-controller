@@ -124,7 +124,7 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         app.ctrl.arm()
         adapter.dispatch('manual_dispatch', {'mode': 'self'})
         state = adapter.state()
-        self.assertIsInstance(state['settings']['fields'], list)
+        self.assertIsInstance(state['settings']['fields'], dict)
         self.assertEqual(state['execution']['stage'], 'authorized_profile')
         self.assertIn('selected_intent', state)
         self.assertIn('quantities', state['selected_intent'])
@@ -133,7 +133,7 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         json.dumps(state, allow_nan=False)
         base = self._server(adapter)
         fetched = json.loads(urlopen(base + '/api/state', timeout=3).read())
-        self.assertIsInstance(fetched['settings']['fields'], list)
+        self.assertIsInstance(fetched['settings']['fields'], dict)
         self.assertIn('selected_intent', fetched)
         self.assertEqual(fetched['execution']['stage'], 'authorized_profile')
 

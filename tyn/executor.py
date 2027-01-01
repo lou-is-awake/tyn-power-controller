@@ -95,6 +95,9 @@ class Controller:
         # recorder work never hold this lock; SAFE has priority over new writes.
         self.writer_lock=threading.RLock()
         self.writer_owned=True
+        self.released=False
+        self.release_pending=False
+        self.manual_authority=None
         self.safety_pending=bool(journal.dirty())
         self.safety_latched=bool(journal.dirty())
         self.last_intended_target=None
@@ -154,7 +157,7 @@ class Controller:
             self.generation+=1
             self.armed=True
     def release(self):
-        return self.safe_now('explicit release')
+        return self.safe_now('explicit release',release_after_verified=True)
     def _set(self,k,v,valid):
         validate(k,v)
         def matches():
@@ -222,9 +225,13 @@ class Controller:
             if cb:cb(False,dirty,phase)
             return False
 
-    def safe_now(self,reason='safety request',*,keep_armed_after_verified=False):
+    def safe_now(self,reason='safety request',*,keep_armed_after_verified=False,release_after_verified=False):
         """Unconditional SAFE operation. No telemetry, market, DB or health gate."""
         was_armed=self.armed
+        if release_after_verified:
+            self.release_pending=True
+            self.released=False
+        self.manual_authority=None
         self.preserved_market_generation=None
         self.safety_pending=True
         self.last_safety_cause=str(reason)
@@ -273,6 +280,10 @@ class Controller:
                 raise RuntimeError('SAFE readback mismatch')
             self.safety_pending=False
             self.armed=bool(keep_armed_after_verified and was_armed)
+            if self.release_pending:
+                self.release_pending=False
+                self.released=True
+                self.armed=False
             if self.armed and str(reason) in (
                 'fresh market authority requires SAFE re-evaluation',
                 'confirmed price interval changed','market authority changed',
@@ -295,6 +306,101 @@ class Controller:
             if cb:cb(False,self.reason)
             return False
         finally:self.writer_lock.release()
+
+    def _manual_guard_reason(self,mode):
+        owner=getattr(self,'owner',None)
+        if owner is None or not owner.online:return 'Manual dispatch blocked: runtime is offline.'
+        if not owner.arm_requested:return 'Manual dispatch blocked: operator ARM is not active.'
+        if not self.writer_owned:return 'Manual dispatch blocked: executor writer ownership is unavailable.'
+        if owner.persistence_fault:return 'Manual dispatch blocked: persistence reconciliation is pending.'
+        if self.safety_pending:return 'Manual dispatch blocked: SAFE readback is pending.'
+        try:status=owner.source.telemetry_status()
+        except Exception:return 'Manual dispatch blocked: physical authority readback is unavailable.'
+        checks=(('remote','on','remote authority is off or unavailable'),
+                ('grid','On Grid','grid is off or unavailable'),
+                ('running','Normal','equipment is not running normally'),
+                ('alarms','No Alarm','equipment alarm is active or unavailable'))
+        for role,expected,why in checks:
+            if (status.get(role) or {}).get('value')!=expected:
+                return 'Manual dispatch blocked: '+why+'.'
+        if mode=='export_pv':
+            try:p=owner.source.observe()
+            except Exception:p=None
+            if p is None or not p.ready or not p.soc_fresh(self.clock()):
+                return 'Manual export blocked: fresh valid SOC is required for reserve protection.'
+            if p.soc<=max(p.floor,p.cutoff):
+                return 'Manual export blocked: SOC is at or below the protected reserve boundary.'
+            try:
+                if self.j.latch():return 'Manual export blocked: reserve recovery is still latched.'
+            except Exception:return 'Manual export blocked: reserve state is unavailable.'
+        return None
+
+    def manual_select(self,mode,until=0.0):
+        """Apply one explicit operator profile without economic/forecast authority.
+
+        Physical authority is rechecked before and throughout the serialized
+        transition. The profile is published only after its full readback.
+        """
+        if mode not in ('self','standby','charge_pv','export_pv'):
+            raise ValueError('manual profile')
+        owner=getattr(self,'owner',None)
+        if owner is None:raise RuntimeError('Manual dispatch blocked: runtime owner is unavailable.')
+        with self.lock:
+            if self.released or self.release_pending:
+                raise RuntimeError('Manual dispatch blocked: DISARM release is complete or pending.')
+            reason=self._manual_guard_reason(mode)
+            if reason:
+                self.safe_now('manual physical authority blocked',keep_armed_after_verified=True)
+                raise RuntimeError(reason)
+            d=self.dispatch
+            if d is None:raise RuntimeError('Manual dispatch blocked: configured controller limits are unavailable.')
+            export=min(10.0,float(d.export_kw))
+            if mode=='self':target=Target('self',export,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw))
+            elif mode=='standby':target=Target('standby',0.0,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw))
+            elif mode=='charge_pv':
+                pcs=min(float(d.pcs_kw),float(d.site_import_kw))
+                target=Target('buy',0.0,pcs,min(float(d.charge_kw),float(d.site_import_kw)),0.0)
+            else:target=Target('sell',export,float(d.pcs_kw),float(d.charge_kw),float(d.discharge_kw))
+            self.armed=True
+            if not self.safe_now('manual profile transition preflight',keep_armed_after_verified=True):
+                raise RuntimeError('Manual dispatch blocked: SAFE readback is pending.')
+            self.armed=True
+            reason=self._manual_guard_reason(mode)
+            if reason:
+                self.safe_now('manual physical authority lost',keep_armed_after_verified=True)
+                raise RuntimeError(reason)
+            if not self.writer_lock.acquire(timeout=2.0):
+                self.safe_now('manual writer unavailable',keep_armed_after_verified=True)
+                raise RuntimeError('Manual dispatch blocked: serialized device writer is unavailable.')
+            generation=self.generation+1
+            self.generation=generation
+            self.first_command_mono=None
+            try:
+                def valid():return (self.generation==generation and self.armed and
+                    not self.safety_pending and self.writer_owned and
+                    self._manual_guard_reason(mode) is None)
+                self._apply_unlocked(target,valid,mode_first=True)
+                if not valid() or not self._actual_matches_target(target):
+                    raise RuntimeError('manual final readback')
+                self.last_intended_target=target
+                self.last_intended_backup=self._read('backup')
+                self.authorization=None
+                self.cache=None
+                self.sale_slot=None
+                self.reason={'self':'manual self-consume','standby':'manual standby',
+                    'charge_pv':'manual charge','export_pv':'manual export'}[mode]
+                self.manual_authority={'mode':mode,'until':float(until),'target':target,
+                    'generation':generation}
+                self.last_dispatch_error=None
+                self.intent_deadline_mono=0.0
+                self.intent_hard_deadline_mono=0.0
+                self.intent_soc_lease_deadline_mono=0.0
+                self.readback_verified_mono=time.monotonic()
+            except Exception as exc:
+                self.last_dispatch_error=f'{type(exc).__name__}: {exc}'
+                self.safe_now('manual transition verification failed',keep_armed_after_verified=True)
+                raise RuntimeError('Manual dispatch failed verification; SAFE requested.') from exc
+            finally:self.writer_lock.release()
 
     def mark_runtime_progress(self):
         self.last_runtime_progress_mono=time.monotonic()
@@ -332,8 +438,23 @@ class Controller:
     def heartbeat_check(self,now_mono=None):
         """Independent read-only MATCH check; failure invokes SAFE only."""
         now_mono=time.monotonic() if now_mono is None else float(now_mono)
+        if self.released:return True
         if self.safety_pending:
             return self.safe_now('retry pending SAFE')
+        manual=self.manual_authority
+        if manual is not None:
+            if manual['until']>0 and self.clock()>=manual['until']:
+                return self.safe_now('manual profile expired',keep_armed_after_verified=True)
+            reason=self._manual_guard_reason(manual['mode'])
+            if reason:return self.safe_now('manual physical authority invalid',keep_armed_after_verified=True)
+            if not self.writer_owned:return False
+            if not self.writer_lock.acquire(timeout=2.0):
+                return self.safe_now('manual heartbeat readback writer timeout',keep_armed_after_verified=True)
+            try:matches=self._actual_matches_target(manual['target'])
+            except Exception:matches=False
+            finally:self.writer_lock.release()
+            if not matches:return self.safe_now('manual profile mismatch',keep_armed_after_verified=True)
+            return True
         if self.last_intended_target is None:
             if self.armed:return self.safe_now('armed without verified intent')
             return True
@@ -482,8 +603,21 @@ class Controller:
 
     def tick(self):
         with self.lock:
+            if self.released:return
             if self.safety_pending:
                 self.safe_now('pending safety latch')
+                return
+            manual=self.manual_authority
+            if manual is not None:
+                if manual['until']>0 and self.clock()>=manual['until']:
+                    self.safe_now('manual profile expired',keep_armed_after_verified=True)
+                    return
+                reason=self._manual_guard_reason(manual['mode'])
+                if reason:
+                    self.safe_now('manual physical authority invalid',keep_armed_after_verified=True)
+                    return
+                if not self._actual_matches_target(manual['target']):
+                    self.safe_now('manual profile mismatch',keep_armed_after_verified=True)
                 return
             # Each real dispatch pass starts by checking fresh physical
             # readback.  If an external mode/limit change raced ahead of the
@@ -569,7 +703,8 @@ class Controller:
                 plan_invalid=(self.generation!=planning_generation or not self.armed or
                     self.safety_pending or not self.writer_owned or
                     self.last_intended_target!=starting_profile or
-                    self.dispatch!=planning_dispatch or post_p!=p or
+                    self.dispatch!=planning_dispatch or
+                    not self._same_cycle_authority(p,post_p,target,slot,until,post_t) or
                     int(post_t//300)*300!=slot or not t<=post_t<until)
                 if plan_invalid:
                     if self.generation!=planning_generation:
@@ -599,7 +734,8 @@ class Controller:
                         post_t=self.clock();post_p=self.observe()
                         if (self.generation!=planning_generation or not self.armed or self.safety_pending or
                             not self.writer_owned or self.last_intended_target!=starting_profile or
-                            self.dispatch!=planning_dispatch or post_p!=p or
+                            self.dispatch!=planning_dispatch or
+                            not self._same_cycle_authority(p,post_p,target,slot,until,post_t) or
                             int(post_t//300)*300!=slot or not t<=post_t<until):
                             if self.generation==planning_generation:
                                 self.safe_now('replanned result invalidated before write')
@@ -619,7 +755,8 @@ class Controller:
                     if (self.generation!=planning_generation or not self.armed or
                         self.safety_pending or not self.writer_owned or
                         self.last_intended_target!=starting_profile or
-                        self.dispatch!=planning_dispatch or self.observe()!=p or
+                        self.dispatch!=planning_dispatch or
+                        not self._same_cycle_authority(p,self.observe(),target,slot,until,self.clock()) or
                         self.clock()>=until or int(self.clock()//300)*300!=slot or
                         not self._actual_matches_target(starting_profile)):
                         invalidated=True
@@ -634,7 +771,7 @@ class Controller:
                                              self.generation==active_generation and
                                              (self.first_command_mono is not None or
                                               self._actual_matches_target(starting_profile)) and
-                                             p==self.observe() and t<=self.clock()<until)
+                                             self._same_cycle_authority(p,self.observe(),target,slot,until,self.clock()))
                         r=self._read('backup')
                         validate('backup',r)
                         transition_backup=r
@@ -673,7 +810,7 @@ class Controller:
                 try:
                     if (self.generation!=active_generation or not self.armed or
                         self.safety_pending or not self.writer_owned or
-                        p!=self.observe() or self.clock()>=until or
+                        not self._same_cycle_authority(p,self.observe(),target,slot,until,self.clock()) or
                         not self._actual_matches_target(target,backup=transition_backup)):
                         invalidated=True
                     else:
@@ -759,10 +896,9 @@ class Controller:
             if dusk is None:return (None,None)
             dawn=run(dusk[0]+1,lambda x:x>eps)
             if dawn is None:return (None,None)
-            # Stage two extends through next PV end only when current PV end
-            # is at the near-term edge; otherwise stage one ends at next dawn.
-            near_end=(dusk[1]-slots[0].start).total_seconds()<=persistence
-            next_dusk=run(dawn[0]+1,lambda x:x<=eps) if near_end else None
+            # Keep the established persistent darkness/dawn evidence, but let
+            # Q4 use the covered next solar period without a near-dusk stage gate.
+            next_dusk=run(dawn[0]+1,lambda x:x<=eps)
             return dawn[1],None if next_dusk is None else next_dusk[1]
         dawn=run(0,lambda x:x>eps)
         if dawn is None:return (None,None)
@@ -770,8 +906,60 @@ class Controller:
         return dawn[1],None if dusk is None else dusk[1]
 
     @staticmethod
+    def _q2_cycle_complete(slots):
+        """Retain the prior Q2/economic Stage-two gate independently of Q4."""
+        if not slots:return False
+        eps=.02;persistence=600.
+        if slots[0].pv_kw<=eps:return True
+        for i in range(1,len(slots)):
+            if slots[i].pv_kw>eps:continue
+            elapsed=0.;j=i;expected=slots[i].start
+            while j<len(slots) and slots[j].pv_kw<=eps and slots[j].start==expected:
+                elapsed+=slots[j].minutes*60
+                expected=slots[j].start+timedelta(minutes=slots[j].minutes)
+                j+=1
+                if elapsed>=persistence:
+                    return (slots[i].start-slots[0].start).total_seconds()<=persistence
+            return False
+        return False
+
+    @staticmethod
+    def _same_cycle_authority(before,after,target,slot,until,now):
+        """Ignore ordinary fresh SOC movement while retaining all live gates."""
+        if after is None or not after.soc_fresh(now):return False
+        stable=(before.signal==after.signal and before.remote==after.remote and
+            before.grid==after.grid and before.healthy==after.healthy and
+            before.glide_enabled==after.glide_enabled and
+            before.schedule_valid==after.schedule_valid and before.locked==after.locked and
+            before.release_requested==after.release_requested and
+            before.floor==after.floor and before.cutoff==after.cutoff and
+            before.manual==after.manual and before.manual_until==after.manual_until and
+            before.negative==after.negative and before.spike==after.spike and
+            before.spike_floor==after.spike_floor and
+            before.spike_authorised==after.spike_authorised and
+            int(now//300)*300==slot and now<until)
+        if not stable:return False
+        if target.mode=='sell' and after.soc<=max(after.floor,after.cutoff):return False
+        if (target.mode=='sell' and before.spike_authorised and
+                after.spike_headroom_kwh is not None and after.spike_headroom_kwh<=.03):return False
+        return True
+
+    @staticmethod
     def _timing_iso(t):
         return datetime.fromtimestamp(float(t),timezone.utc).isoformat()
+
+    def _planned_ev_window(self):
+        inputs=getattr(self.forecast,'inputs',None)
+        if inputs is None or not getattr(inputs,'ev_plan_committed',False):return None
+        try:
+            start=float(inputs.ev_plan_start);end=float(inputs.ev_plan_end)
+            expiry=float(getattr(inputs,'ev_plan_expires_at',0.) or 0.)
+            now=float(self.clock())
+            if not (isfinite(start) and isfinite(end) and start<end and end>now and
+                    (not expiry or expiry>now)):return None
+            return (datetime.fromtimestamp(start,timezone.utc),
+                    datetime.fromtimestamp(end,timezone.utc))
+        except (AttributeError,TypeError,ValueError,OverflowError,OSError):return None
 
     def precompute_vo(self,slot,*,dispatch_override=None):
         started=self.clock();mono=time.perf_counter_ns();result=None;status='error'
@@ -827,7 +1015,9 @@ class Controller:
                 d.charge_kw,d.discharge_kw,d.pcs_kw,d.site_import_kw,d.export_kw,
                 d.eta_charge,d.eta_discharge,d.eta_grid_charge,1.0,d.wear_c_kwh,
                 d.stored_sale_floor_c_kwh,d.curtailment_threshold_aud_kwh*100,p.cutoff*100)
-            plan=vo(plant,engine_slots,next_pv_start=next_pv_start,next_pv_end=next_pv_end)
+            plan=vo(plant,engine_slots,next_pv_start=next_pv_start,next_pv_end=next_pv_end,
+                    planned_ev=self._planned_ev_window(),
+                    q2_cycle_complete=self._q2_cycle_complete(engine_slots))
             self.precomputed_vo={'slot':slot,'at':self.clock(),'soc':p.soc,'floor':p.floor,
                 'dispatch':d,'snapshot':snap,'plan':plan}
             return not plan.issues
@@ -986,10 +1176,15 @@ class Controller:
                         abs(cached['floor']-p.floor)<=1e-7)
         if not market_valid:
             plan=(cached['plan'] if cached_matches else
-                  vo(engine_plant,engine_slots,next_pv_start=next_pv_start,next_pv_end=next_pv_end))
+                  vo(engine_plant,engine_slots,next_pv_start=next_pv_start,next_pv_end=next_pv_end,
+                     planned_ev=self._planned_ev_window(),
+                     q2_cycle_complete=self._q2_cycle_complete(engine_slots)))
             details={'decision':None,'q1_kwh':plan.q1_firm_need.kwh,
                 'q2_kwh':plan.q2_saleable_kwh,'q3_kwh':plan.q3_surplus_pv_kwh,
-                'q4_kwh':plan.q4_next_cycle_saleable_kwh,'issues':list(plan.issues),
+                'q4_kwh':plan.q4_next_cycle_saleable_kwh if getattr(plan,"q4_recovery_available",True) else None,
+                'q4_status':'available' if getattr(plan,"q4_recovery_available",True) else 'unavailable',
+                'q4_reason':getattr(plan,"q4_unavailable_reason",None),
+                'issues':list(plan.issues),
                 'q1_first_deficit':(getattr(plan.q1_firm_need,'earliest',None).isoformat()
                                     if getattr(plan.q1_firm_need,'earliest',None) else None),
                 'q1_obligations':_q1_obligations(plan),
@@ -1011,7 +1206,8 @@ class Controller:
             plan=cached['plan'];decision=va(engine_plant,engine_slots,plan)
         else:
             plan,decision=decide(engine_plant,engine_slots,next_pv_start=next_pv_start,
-                                 next_pv_end=next_pv_end)
+                                 next_pv_end=next_pv_end,planned_ev=self._planned_ev_window(),
+                                 q2_cycle_complete=self._q2_cycle_complete(engine_slots))
         stage_details={'vo':{'status':'complete' if not plan.issues else 'invalid','issues':list(plan.issues)},
                        'va':{'status':'complete' if decision.intent!=Intent.SAFE_FALLBACK else 'ineligible',
                              'reason':decision.reason_code},'basis_notes':preview_basis,
@@ -1029,11 +1225,17 @@ class Controller:
         if record:
             self.last_decision_record={'decision':asdict(decision),'q1_kwh':plan.q1_firm_need.kwh,
                 'q2_kwh':plan.q2_saleable_kwh,'q3_kwh':plan.q3_surplus_pv_kwh,
-                'q4_kwh':plan.q4_next_cycle_saleable_kwh,'issues':list(plan.issues),**stage_details}
+                'q4_kwh':plan.q4_next_cycle_saleable_kwh if getattr(plan,"q4_recovery_available",True) else None,
+                'q4_status':'available' if getattr(plan,"q4_recovery_available",True) else 'unavailable',
+                'q4_reason':getattr(plan,"q4_unavailable_reason",None),
+                'issues':list(plan.issues),**stage_details}
         else:
             self.preview_decision_record={'decision':asdict(decision),'q1_kwh':plan.q1_firm_need.kwh,
                 'q2_kwh':plan.q2_saleable_kwh,'q3_kwh':plan.q3_surplus_pv_kwh,
-                'q4_kwh':plan.q4_next_cycle_saleable_kwh,'issues':list(plan.issues),
+                'q4_kwh':plan.q4_next_cycle_saleable_kwh if getattr(plan,"q4_recovery_available",True) else None,
+                'q4_status':'available' if getattr(plan,"q4_recovery_available",True) else 'unavailable',
+                'q4_reason':getattr(plan,"q4_unavailable_reason",None),
+                'issues':list(plan.issues),
                 'basis_notes':preview_basis,**stage_details}
         native=to_native_intent(decision,armed=True)
         if native.profile=='Maximum Self-consumption':

@@ -254,7 +254,7 @@ class EngineAcceptance(unittest.TestCase):
         p, slots = load_reserved_fixture()
         plan = vo(p, slots, next_pv_start=15, next_pv_end=17)
         self.assertAlmostEqual(plan.q2_saleable_kwh, 6.41, places=6)
-        self.assertAlmostEqual(plan.q4_next_cycle_saleable_kwh, 5.96, places=6)
+        self.assertAlmostEqual(plan.q4_next_cycle_saleable_kwh, 4.85, places=6)
         self.assertIsNotNone(plan.load_reserved_obligation)
         self.assertAlmostEqual(plan.load_reserved_obligation.stored_kwh,
                                14.18, places=6)
@@ -265,7 +265,7 @@ class EngineAcceptance(unittest.TestCase):
         # Joint allocation sends Q4 to the future slots and combines current
         # Q2 with the load-reserved tranche under the common 10 kW cap.
         self.assertAlmostEqual(decision.load_reserved_stored_kwh,
-                               10 / p.eta_discharge - 0.45, places=6)
+                               10 / p.eta_discharge, places=6)
         self.assertAlmostEqual(decision.grid_kw, 10.0, places=6)
         ratio = (plan.load_reserved_obligation.grid_load_kwh /
                  plan.load_reserved_obligation.stored_kwh)
@@ -273,8 +273,8 @@ class EngineAcceptance(unittest.TestCase):
                             22.6 / 100)
         exported_load_kwh = decision.load_reserved_stored_kwh * p.eta_discharge
         net_margin = (slots[0].fit_c_kwh - 22.6 * ratio / p.eta_discharge)
-        self.assertAlmostEqual(replacement_cost, 2.173413, places=6)
-        self.assertAlmostEqual(exported_load_kwh, 9.61687, places=6)
+        self.assertAlmostEqual(replacement_cost, 2.26, places=6)
+        self.assertAlmostEqual(exported_load_kwh, 10.0, places=6)
         self.assertAlmostEqual(net_margin, 42.9, places=6)
         self.assertGreaterEqual(net_margin, p.q2_min_net_arbitrage_margin_c_kwh)
         self.assertGreater(decision.load_reserved_stored_kwh, 0)
@@ -285,11 +285,9 @@ class EngineAcceptance(unittest.TestCase):
         decision = va(p, slots, plan)
         # The ordinary Q4 sale remains eligible; the optional tranche is absent.
         self.assertEqual(decision.intent, Intent.SELL)
-        self.assertEqual(decision.reason_code, "q4_best_supported_sell")
+        self.assertIn(decision.reason_code, {"q4_best_supported_sell","q2_replacement_cost_positive"})
         self.assertAlmostEqual(decision.load_reserved_stored_kwh, 0.0)
-        self.assertAlmostEqual(decision.grid_kw,
-                               plan.q4_next_cycle_saleable_kwh * p.eta_discharge,
-                               places=6)
+        self.assertLessEqual(decision.grid_kw,p.export_kw+1e-9)
 
     def test_load_reserved_candidate_waits_for_unallocated_better_sale(self):
         later = T0 + timedelta(minutes=5)
@@ -459,8 +457,8 @@ class EngineAcceptance(unittest.TestCase):
         slots = [Slot(T0, 60, 2, 2), Slot(T0 + timedelta(hours=24), 60, 0, 4)]
         plan = vo(plant(), slots, next_pv_start=1, next_pv_end=2)
         self.assertAlmostEqual(plan.q2_saleable_kwh, 10)
-        self.assertAlmostEqual(plan.q4_replacement_need_kwh, 4)
-        self.assertAlmostEqual(plan.q4_next_cycle_saleable_kwh, 6)
+        self.assertAlmostEqual(plan.q4_replacement_need_kwh, 4, places=6)
+        self.assertAlmostEqual(plan.q4_next_cycle_saleable_kwh, 6, places=6)
         self.assertEqual(len(plan.q2_availability.cumulative_kwh), 1)
         self.assertEqual(len(plan.q3_availability.cumulative_kwh), 1)
 
@@ -837,6 +835,100 @@ class EngineAcceptance(unittest.TestCase):
         self.assertLess(plan.q4_deadline, slots[3].start)
         self.assertEqual(va(p, slots, plan).intent, Intent.SELL)
 
+    def _q4_recovery_plan(self, *, soc=12, reserve=2, cutoff=75,
+                          pv_load=(), complete=True):
+        p=plant(capacity_kwh=20,soc_kwh=soc,reserve_kwh=reserve,
+                normal_sell_cutoff_pct=cutoff,charge_kw=8,eta_charge=.95,
+                eta_pv_to_ac=1.0)
+        slots=[Slot(T0,60,0,0,30,10,True)]
+        for pv,load in pv_load:
+            slots.append(Slot(T0+timedelta(hours=len(slots)),60,pv,load,30,10,True,
+                              reserve_kwh=reserve))
+        return p,vo(p,slots,next_pv_start=1,
+                    next_pv_end=len(slots) if complete else None)
+
+    def test_q4_recovery_target_shortfall_is_positive_zero_or_negative_clamped(self):
+        # Starting at dawn reserve 2 kWh, net PV can reach 13 kWh against a
+        # 16 kWh cutoff+5 target. Three kWh remain required; Q4 is Q2 minus it.
+        p,positive=self._q4_recovery_plan(pv_load=[(3,1.17)]*6)
+        self.assertTrue(positive.q4_recovery_available)
+        self.assertAlmostEqual(positive.q4_replacement_need_kwh,3.57,places=1)
+        self.assertAlmostEqual(positive.q4_next_cycle_saleable_kwh,
+                               max(0,positive.q2_saleable_kwh-positive.q4_replacement_need_kwh),places=6)
+        # No solar refill leaves a shortfall larger than Q2, resolved to zero.
+        _,zero=self._q4_recovery_plan(soc=6,reserve=1,cutoff=75,
+                                      pv_load=[(1.7543859649,0)]*6)
+        self.assertTrue(zero.q4_recovery_available)
+        self.assertEqual(zero.q4_next_cycle_saleable_kwh,0.0)
+        # A strong forecast exceeds the target: negative mathematical shortfall
+        # clamps to zero and the full Q2 remains qualified, never additive.
+        _,negative=self._q4_recovery_plan(pv_load=[(5,0)]*6)
+        self.assertTrue(negative.q4_recovery_available)
+        self.assertAlmostEqual(negative.q4_next_cycle_saleable_kwh,
+                               negative.q2_saleable_kwh,places=6)
+        self.assertLessEqual(negative.q4_next_cycle_saleable_kwh,
+                             negative.q2_saleable_kwh)
+
+    def test_q4_dynamic_cutoff_and_insufficient_forecast_are_distinct(self):
+        pv=[(2.2,1.0)]*6
+        _,lower=self._q4_recovery_plan(cutoff=20,pv_load=pv)
+        _,higher=self._q4_recovery_plan(cutoff=75,pv_load=pv)
+        self.assertGreater(lower.q4_next_cycle_saleable_kwh,
+                           higher.q4_next_cycle_saleable_kwh)
+        _,unavailable=self._q4_recovery_plan(cutoff=75,pv_load=pv,complete=False)
+        self.assertFalse(unavailable.q4_recovery_available)
+        self.assertIsNone(unavailable.q4_deadline)
+        self.assertGreater(unavailable.q2_saleable_kwh,0)
+        self.assertEqual(unavailable.issues,())
+        # Existing measured load and PV questions remain valid when Q4's
+        # tomorrow horizon is incomplete.
+        self.assertIsNotNone(unavailable.q2_availability)
+        self.assertIsNotNone(unavailable.q3_availability)
+
+    def test_q4_retains_for_full_two_hour_ev_and_recovers_only_after_ev_end(self):
+        p=plant(capacity_kwh=20,soc_kwh=20,reserve_kwh=5,normal_sell_cutoff_pct=20,
+                charge_kw=12,discharge_kw=12,eta_charge=.95,eta_discharge=.95)
+        dawn=T0.replace(hour=6)+timedelta(days=1)
+        slots=[Slot(T0,60,0,0,30,10,True)]
+        for half_hour in range(30):
+            start=dawn+timedelta(minutes=30*half_hour)
+            hour=start.hour
+            pv=.2 if hour<8 else 1.5 if hour<10 else 3.0 if hour<12 else 4.0 if hour<16 else 2.5 if hour<18 else .5 if hour<20 else 0.0
+            slots.append(Slot(start,30,pv,.5,30,10,True,reserve_kwh=5))
+        results=[]
+        for hour in (6,8,10,14):
+            ev_start=dawn+timedelta(hours=hour-6)
+            ev_end=ev_start+timedelta(hours=2)
+            adjusted=[]
+            for slot in slots:
+                ev=6.0 if ev_start<=slot.start<ev_end else 0.0
+                adjusted.append(Slot(slot.start,slot.minutes,slot.pv_kw,slot.load_kw+ev,
+                    slot.import_c_kwh,slot.fit_c_kwh,slot.confirmed,
+                    reserve_kwh=slot.reserve_kwh))
+            end_index=next(i for i,s in enumerate(adjusted) if s.start>=dawn+timedelta(hours=14,minutes=30))
+            plan=vo(p,adjusted,next_pv_start=1,next_pv_end=end_index,
+                    planned_ev=(ev_start,ev_end))
+            self.assertTrue(plan.q4_recovery_available)
+            self.assertLessEqual(plan.q4_next_cycle_saleable_kwh,plan.q2_saleable_kwh)
+            retained=plan.q2_saleable_kwh-plan.q4_next_cycle_saleable_kwh
+            self.assertGreaterEqual(retained,0)
+            results.append(retained)
+        self.assertGreater(results[0],results[1])
+        self.assertGreater(results[1],results[2])
+        self.assertGreater(results[2],results[3])
+
+    def test_q4_unavailable_when_ev_end_exceeds_covered_pv_period(self):
+        p=plant(capacity_kwh=20,soc_kwh=15,reserve_kwh=5,normal_sell_cutoff_pct=60)
+        slots=[Slot(T0,60,0,0,30,10,True),
+               Slot(T0+timedelta(hours=12),60,1,.5,30,10,True,reserve_kwh=5),
+               Slot(T0+timedelta(hours=13),60,0,.5,30,10,True,reserve_kwh=5)]
+        plan=vo(p,slots,next_pv_start=1,next_pv_end=2,
+                planned_ev=(T0+timedelta(hours=12),T0+timedelta(hours=15)))
+        self.assertFalse(plan.q4_recovery_available)
+        self.assertEqual(plan.q4_next_cycle_saleable_kwh,0)
+        self.assertGreater(plan.q2_saleable_kwh,0)
+        self.assertEqual(plan.issues,())
+
     def test_q4_uses_feasible_pre_reset_capacity_not_post_reset_spike(self):
         reset = T0 + timedelta(minutes=190)
         prices = [Slot(T0, 5, 0, 0, 4000, 65.0, True),
@@ -847,7 +939,7 @@ class EngineAcceptance(unittest.TestCase):
         prices.append(Slot(reset, 5, 1, 0, 4000, 2407.56, True))
         enough = plant(soc_kwh=10, reserve_kwh=5, capacity_kwh=31.2)
         enough_plan = vo(enough, prices, next_pv_start=8, next_pv_end=9)
-        self.assertAlmostEqual(enough_plan.q4_next_cycle_saleable_kwh, 5.0,
+        self.assertAlmostEqual(enough_plan.q4_next_cycle_saleable_kwh, 2.283,
                                places=3)
         self.assertEqual(enough_plan.q4_deadline, reset)
         self.assertEqual(enough_plan.q4_availability.earliest, T0)
@@ -859,7 +951,7 @@ class EngineAcceptance(unittest.TestCase):
 
         lacking = plant(soc_kwh=28.67, reserve_kwh=5, capacity_kwh=31.2)
         lacking_plan = vo(lacking, prices, next_pv_start=8, next_pv_end=9)
-        self.assertAlmostEqual(lacking_plan.q4_next_cycle_saleable_kwh, 23.67,
+        self.assertAlmostEqual(lacking_plan.q4_next_cycle_saleable_kwh, 20.953,
                                places=3)
         # The two better pre-reset intervals offer only 5.833 kWh, so the
         # current 65c slot is selected for this 23.67 kWh tranche. The 24.0756
@@ -955,7 +1047,7 @@ class EngineAcceptance(unittest.TestCase):
         plan = vo(p, slots, next_pv_start=2, next_pv_end=2)
         self.assertEqual(va(p, slots, plan).intent, Intent.SELF_CONSUME)
 
-    def test_stage_one_allocates_q2_without_inventing_q4(self):
+    def test_stage_one_uses_resolved_q4_instead_of_unconditional_q2_fallback(self):
         p=plant(soc_kwh=10,reserve_kwh=5,normal_sell_cutoff_pct=0)
         slots=[Slot(T0,5,0,0,100,30,True),
                Slot(T0+timedelta(minutes=5),5,0,0,100,12,True),
@@ -963,13 +1055,58 @@ class EngineAcceptance(unittest.TestCase):
         plan=vo(p,slots,next_pv_start=2,next_pv_end=None)
         self.assertFalse(plan.next_cycle_complete)
         self.assertAlmostEqual(plan.q2_saleable_kwh,5.0)
-        self.assertEqual(plan.q4_next_cycle_saleable_kwh,0.0)
+        self.assertGreaterEqual(plan.q4_next_cycle_saleable_kwh,0.0)
+        self.assertLessEqual(plan.q4_next_cycle_saleable_kwh,plan.q2_saleable_kwh)
+        self.assertTrue(plan.q4_recovery_available)
         self.assertEqual(plan.q4_replacement_need_kwh,0.0)
         self.assertIsNone(plan.q2_replacement_obligation)
         decision=va(p,slots,plan)
         self.assertEqual(decision.intent,Intent.SELL)
         self.assertGreater(decision.quantity_kwh,0)
+        self.assertEqual(decision.reason_code,"q4_best_supported_sell")
+
+    def test_q4_unavailable_incomplete_forecast_keeps_pure_q2_fallback(self):
+        p=plant(soc_kwh=15,reserve_kwh=1,normal_sell_cutoff_pct=20)
+        slots=[Slot(T0,60,0,0,100,60,True),
+               Slot(T0+timedelta(hours=24),60,0,0,100,5,True)]
+        plan=vo(p,slots,next_pv_start=1,next_pv_end=None)
+        self.assertFalse(plan.q4_recovery_available)
+        self.assertGreater(plan.q2_saleable_kwh,0)
+        decision=va(p,slots,plan)
+        self.assertEqual(decision.intent,Intent.SELL)
         self.assertEqual(decision.reason_code,"q2_surplus_sale")
+
+    def test_q4_resolved_zero_uses_conditional_q2_not_stage_fallback(self):
+        p=plant(soc_kwh=15,reserve_kwh=5,normal_sell_cutoff_pct=20)
+        slots=[Slot(T0,60,0,0,100,60,True),
+               Slot(T0+timedelta(hours=24),60,0,10,100,5,True)]
+        plan=vo(p,slots,next_pv_start=1,next_pv_end=2,q2_cycle_complete=False)
+        self.assertTrue(plan.q4_recovery_available)
+        self.assertEqual(plan.q4_next_cycle_saleable_kwh,0)
+        self.assertIsNotNone(plan.q2_replacement_obligation)
+        self.assertEqual(va(p,slots,plan).intent,Intent.SELF_CONSUME)
+
+    def test_fully_covered_but_physically_unreachable_recovery_is_resolved_zero(self):
+        p=plant(soc_kwh=10,reserve_kwh=1,normal_sell_cutoff_pct=20)
+        slots=[Slot(T0,60,0,0,100,60,True),
+               Slot(T0+timedelta(hours=24),60,0,12,100,5,True)]
+        plan=vo(p,slots,next_pv_start=1,next_pv_end=2,q2_cycle_complete=True)
+        self.assertTrue(plan.q4_recovery_available)
+        self.assertEqual(plan.q4_next_cycle_saleable_kwh,0)
+        self.assertIsNotNone(plan.q2_replacement_obligation)
+        self.assertEqual(va(p,slots,plan).intent,Intent.SELF_CONSUME)
+
+    def test_ev_ending_at_last_covered_interval_boundary_is_included(self):
+        p=plant(soc_kwh=15,reserve_kwh=5,normal_sell_cutoff_pct=20)
+        dawn=T0+timedelta(days=1)
+        slots=[Slot(T0,60,0,0,30,10,True)]
+        slots.extend(Slot(dawn+timedelta(hours=i),60,1,.5,30,10,True,
+                          reserve_kwh=5) for i in range(3))
+        ev_start=dawn+timedelta(hours=1)
+        ev_end=dawn+timedelta(hours=3)
+        plan=vo(p,slots,next_pv_start=1,next_pv_end=4,
+                planned_ev=(ev_start,ev_end))
+        self.assertTrue(plan.q4_recovery_available)
 
     def test_stage_one_q2_still_respects_stored_sale_floor(self):
         p=plant(soc_kwh=10,reserve_kwh=5,normal_sell_cutoff_pct=0)

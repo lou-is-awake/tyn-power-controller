@@ -8,6 +8,17 @@ from test_native_qualification import BASE,install_initial_states
 from test_independent_safety import active_runtime
 
 class SocPowerProxy(TestCase):
+    def cover_forward_sell_prices(self,app):
+        """Give dispatch tests a synthetic, fully covered future FiT horizon."""
+        for role,value in (('buy',.30),('fit',.20)):
+            market=dict(app.source.cache[role])
+            attrs=dict(market['attributes'])
+            attrs['forecast']=[dict(time=iso(BASE+offset),value=value)
+                               for offset in range(0,48*3600+1,300)]
+            market['attributes']=attrs
+            market['state']=str(value)
+            app.source.cache[role]=market
+
     def setup_app(self,soc_age=0,power_age=None,power=-1250.,power_unit='W',soc='70'):
         endpoint,app=fixture(BASE,dispatch=synthetic_dispatch_settings(),synthetic_history=True)
         soc_key=app.peer.ids['soc']
@@ -162,6 +173,7 @@ class SocPowerProxy(TestCase):
 
     def test_armed_cycle_keeps_export_across_direct_to_proxy_and_back(self):
         endpoint,app,_=self.setup_app(soc_age=0,power_age=1,power=150.)
+        self.cover_forward_sell_prices(app)
         app.ctrl.arm()
         app.step(BASE+15,())
         # This synthetic runtime uses the real Source -> HostForecast ->
@@ -194,6 +206,7 @@ class SocPowerProxy(TestCase):
 
     def test_real_proxy_expiry_fails_safe_and_fresh_proxy_recovery_rechecks(self):
         endpoint,app,_=self.setup_app(soc_age=0,power_age=0,power=150.)
+        self.cover_forward_sell_prices(app)
         app.ctrl.arm();app.step(BASE+15,())
         # Keep the existing same-plant proxy alive through the direct-SOC
         # boundary, then stop only that source while routine load stays fresh.

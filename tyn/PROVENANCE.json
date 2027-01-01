@@ -1,13 +1,13 @@
 {
   "project": "TYN Power Controller",
   "display_name": "TYN Power Controller",
-  "version": "1.0.3",
-  "candidate_status": "Version 1.03 held-SOC liveness correction",
+  "version": "1.0.5",
+  "candidate_status": "Version 1.05 combined ARM release, Q4 qualification, and dashboard correction",
   "source_basis": {
     "repository": "https://github.com/lou-is-awake/tyn-power-controller",
-    "baseline_commit": "76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0"
+    "baseline_commit": "e971d2404a0aead498def1e6afc369eb439ad447"
   },
-  "change": "Optional native EV power and cumulative energy meter bindings; deduplicated health warning transitions; migration documentation and regression tests; explicit entity or legacy notify service routing",
+  "change": "Preserve Version 1.04 operator ARM and verified DISARM release correction; qualify Q4 as a subset of Q2 using chronological forecast load, committed EV timing, and cutoff-plus-five recovery; distinguish unavailable Q4 from resolved zero; keep conditional Q2 replacement obligations tied to displaced forecast load; anchor SOC shading at measured NOW.",
   "source_handling": {
     "credentials_in_package": false,
     "site_entity_ids_in_package": false,
@@ -15,21 +15,22 @@
     "test_data": "synthetic only"
   },
   "verification": {
-    "focused_command": "python3 -B -m unittest test_health_warnings test_native_ev_meter test_native_lifecycle test_forecast_provider test_native_qualification test_independent_safety test_ha_app.HAAppTests.test_notify_transport_supports_entity_and_legacy_service_targets test_ha_app.HAAppTests.test_health_notifications_are_independent_of_legacy_ev_owner test_ha_app.HAAppTests.test_health_and_ev_notifications_reuse_existing_target test_ha_app.HAAppTests.test_ev_meter_bindings_are_optional_but_require_a_pair -q (from tyn/)",
-    "focused_passed": 114,
+    "focused_command": "python3 -B -m unittest test_engine test_independent_safety test_dashboard_two_chart -q (from tyn/)",
+    "focused_run": 148,
+    "focused_passed": 146,
     "focused_skipped": 2,
     "full_command": "python3 -B -m unittest discover -q (from tyn/)",
-    "full_passed": 323,
+    "full_run": 342,
+    "full_passed": 340,
     "full_skipped": 2,
+    "full_failed": 0,
     "live_commissioning": false,
     "production_operations": false,
     "github_writes": false,
     "app_entry_point_live_test": false,
-    "full_run": 325,
-    "full_failed": 0,
-    "missed_cycle_regression": "Retained arm intent and controller availability span price rollovers and verified SAFE/rearm; recovery requires a newer completed executor cycle; deliberate disarm resets grace.",
-    "focused_run": 116,
-    "notification_routing_test": "Fake Supervisor verified notify.send_message entity target and explicitly configured notify service path with title/message only; unsupported target kinds and non-notify targets rejected."
+    "pv_rounding_regression_command": "python3 -B -m unittest test_ha_app.HAAppTests.test_legacy_pv_adaptive_state_reaches_production_forecast_path -q (from tyn/)",
+    "pv_rounding_regression_runs": 3,
+    "pv_rounding_regression_passed": 3
   },
-  "display_version": "Version 1.03"
+  "display_version": "Version 1.05"
 }

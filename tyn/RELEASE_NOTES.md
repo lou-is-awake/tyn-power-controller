@@ -1,3 +1,25 @@
+# TYN Power Controller — Version 1.05
+
+Combined candidate based on public GitHub commit `e971d2404a0aead498def1e6afc369eb439ad447`, including the preserved Version 1.04 operator ownership correction and this focused Q4 qualification update.
+
+- Keep operator ARM intent separate from temporary executor authority. Manual profiles remain available across missing Amber pairs and rollovers until their existing expiry or a genuine physical protection; explicit DISARM retries final SAFE if needed and relinquishes future writes after verified release, including after restart.
+- Qualify Q4 as a subset of Q2 using the existing chronological physical kernel. Retain the amount required to serve timestamped forecast load without avoidable grid import and reach the dynamic sell cutoff plus five percentage points after any committed planned EV charging. A complete but physically infeasible recovery resolves to zero Q4; only incomplete coverage is unavailable.
+- Remove the Q4 near-dusk stage gate while retaining the existing dawn/dusk persistence evidence and Q1–Q3/Q2 economic stage behavior. A resolved Q4 governs Va even when the independent Q2 stage flag is false. Only unresolved Q4 can use the pure stored-Q2 fallback; resolved-zero Q4 uses actual conditional replacement obligations.
+- Keep existing PV P50 exact, use the existing total load forecast (including committed EV, AC and auxiliary load), and preserve the Q4 sale deadline, Va price checks, sell cutoff and physical limits.
+- Remove visible Q1–Q4 prefixes from the quantity summaries. Anchor SOC area shading at measured NOW and shade only forecast values to its right.
+- Preserve the shared-tranche Va ranking and price coverage requirements for conditional replacement trades. No forecast model, AC forecast, installation or production configuration change.
+
+# TYN Power Controller — Version 1.04
+
+Focused operator ownership and release correction based on public GitHub commit `e971d2404a0aead498def1e6afc369eb439ad447` (Version 1.03).
+
+- Keep durable operator ARM intent separate from temporary executor authority. Manual profiles can be selected and remain active through missing or rolling Amber pairs, subject to their existing expiry and live physical safety/ownership checks.
+- Manual commands still use the serialized writer and verified device readback. Invalid Vo/Va or forecast inputs do not gate an explicit manual profile; physical authority, equipment state, protected SOC reserve for export, and fixed device limits still apply.
+- Explicit DISARM clears manual intent, verifies final SAFE, then releases follow-on controller writes. A failed SAFE remains pending for retry; successful release is persisted across restart so later external device changes are not overwritten.
+- Verified short SAFE transitions during ordinary market rollover do not immediately emit command/readback health warnings; sustained unresolved failures remain actionable.
+
+Only synthetic offline checks were run. No GitHub write, Home Assistant change, install, or live commissioning was performed.
+
 # TYN Power Controller — Version 1.03
 
 Adds optional native gateway liveness qualification for a valid held SOC; unchanged battery power no longer causes an unnecessary expiry when the configured gateway communication metric is current. No change to VoVa economics or dispatch mode.

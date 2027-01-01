@@ -139,6 +139,8 @@ class PhysicalPlan:
     flows: tuple[Flow, ...]
     issues: tuple[str, ...] = ()
     next_cycle_complete: bool = True
+    q4_recovery_available: bool = True
+    q4_unavailable_reason: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -348,6 +350,49 @@ def _required_inventory(slots: list[Slot], plant: Plant) -> tuple[float, Optiona
     return max(0.0, required_end - start_floor), deadline
 
 
+def _q4_recovery_requirement(slots: list[Slot], plant: Plant, base_soc: float,
+                             q2_kwh: float, target_soc: float,
+                             target_after: Optional[datetime] = None
+                             ) -> tuple[bool, float]:
+    """Find the least Q2 inventory to retain for physical load and refill.
+
+    The deterministic viability search uses the existing chronological
+    ``simulate`` kernel. It protects planned load first, then requires the
+    forecast SOC to reach the target. Import that remains even with all Q2
+    retained is treated as physically unavoidable, not as a new gate.
+    """
+    if not slots:
+        return (target_after is None and base_soc + 1e-9 >= target_soc, 0.0)
+    base=max(0.0,min(plant.capacity_kwh,float(base_soc)))
+    available=max(0.0,min(float(q2_kwh),plant.capacity_kwh-base))
+    def project(retained):
+        soc=min(plant.capacity_kwh,base+retained)
+        recovered=soc if target_after is None else float('-inf')
+        grid_load=0.0
+        for slot in slots:
+            flow=simulate(plant,slot,soc_kwh=soc)
+            grid_load+=flow.grid_to_load_kwh
+            soc=flow.soc_end_kwh
+            interval_end=slot.start+timedelta(minutes=slot.minutes)
+            if target_after is None:recovered=max(recovered,soc)
+            elif interval_end>=target_after:recovered=max(recovered,soc)
+        return grid_load,recovered
+    minimum_grid,recovered_soc=project(available)
+    if recovered_soc+1e-8<target_soc:
+        return False,0.0
+    # Locate the smallest retained amount that matches the minimum achievable
+    # grid-to-load total and reaches cutoff+5. The interval is bounded by Q2.
+    low,high=0.0,available
+    for _ in range(28):
+        middle=(low+high)/2.0
+        grid_load,peak=project(middle)
+        if grid_load<=minimum_grid+1e-7 and peak+1e-8>=target_soc:
+            high=middle
+        else:
+            low=middle
+    return True,min(available,high)
+
+
 def _stored_export_capacity_kwh(plant: Plant, slot: Slot) -> float:
     """Stored internal kWh deliverable after PV and PCS/export constraints."""
     pv_ac = slot.pv_kw * plant.eta_pv_to_ac
@@ -531,20 +576,16 @@ def _economic_sale_allocation(plant: Plant, slots: list[Slot],
     recomputed on the next confirmed interval.
     """
     empty = {"q4": {}, "q2": {}, "load_reserved": {}}
-    # Stored-energy sale economics require the complete next PV cycle. A
-    # stage-1 horizon may end after the next PV start and still support Q1/Q2/
-    # Q3, but it cannot prove next-cycle replacement need or Q4 surplus.
+    # Stored-energy sale economics use the Q4 result when physical forecast
+    # coverage resolved it, regardless of the independent Q2 stage flag.
+    # Only an unresolved Q4 permits the bounded pure-Q2 fallback below.
     if not slots:
         return empty
     slot_by_time = {slot.start: slot for slot in slots}
-    if not plan.q4_slot_capacity_kwh or not getattr(plan,"next_cycle_complete",True):
-        # Stage one knows the stored energy that is excess to firm load before
-        # the next PV start (Q2), even though it deliberately does not project
-        # through the next PV end to invent Q4. Allocate that Q2 volume across
-        # the actual remaining price/capacity slots before its own deadline.
-        # This is a pure stored-surplus sale: no displaced load or speculative
-        # grid replacement is booked, and the existing stored-sale floor/wear
-        # remain hard guards.
+    if not getattr(plan,"q4_recovery_available",getattr(plan,"next_cycle_complete",True)):
+        # An incomplete Q4 forecast cannot establish conditional replacement
+        # cost. Allocate proven Q2 stored surplus only, without booking a
+        # speculative grid replacement; retain the existing floor and wear.
         deadline=plan.q2_availability.deadline
         volume=min(plan.q2_saleable_kwh,max(0.0,plant.soc_kwh-sell_reserve))
         if deadline is None or volume<=1e-9:return empty
@@ -690,7 +731,9 @@ def _best_future_fit_after_q2_allocation(slots: list[Slot], plan: PhysicalPlan,
 
 
 def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
-       next_pv_end: Optional[int], current_pv_start: int = 0) -> PhysicalPlan:
+       next_pv_end: Optional[int], current_pv_start: int = 0,
+       planned_ev: Optional[tuple[datetime,datetime]] = None,
+       q2_cycle_complete: Optional[bool] = None) -> PhysicalPlan:
     issues = _valid(plant, slots)
     valid_boundaries=(0<=current_pv_start<=next_pv_start<=len(slots) and
         (next_pv_end is None or next_pv_start<=next_pv_end<=len(slots)))
@@ -741,23 +784,68 @@ def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
     q2 = (min(max(0.0, plant.soc_kwh - plant.reserve_kwh),
               max(0.0, plant.soc_kwh - plant.reserve_kwh - current_need))
           if next_pv_start < len(slots) else 0.0)
-    next_cycle_complete=next_pv_end is not None
-    if next_cycle_complete:
-        nxt_need, nxt_deadline = _required_inventory(slots[next_pv_start:next_pv_end], plant)
-        q4_replacement = min(q2, nxt_need)
-        q4 = max(0.0, q2 - q4_replacement)
-        replacement_obligation = _q2_grid_load_obligation(
-            slots[next_pv_start:next_pv_end], plant, q4_replacement)
-    else:
-        # No refill is presumed beyond the available physical bridge.
-        nxt_need, nxt_deadline, q4_replacement, q4 = 0.0, None, 0.0, 0.0
-        replacement_obligation = None
+    next_cycle_complete=(next_pv_end is not None if q2_cycle_complete is None
+                         else bool(q2_cycle_complete))
+    q4_recovery_available=False
+    nxt_deadline=None
+    q4_replacement=0.0
+    replacement_obligation=None
+    q4=0.0
+    q4_unavailable_reason=None
+    # Q4 qualifies the Q2 inventory that the following solar cycle can restore
+    # to the dynamic sell cutoff plus five points. Start from the scheduled
+    # dawn reserve after releasing all Q2, capped by the actually projected
+    # inventory so the calculation never invents stored energy.
+    if q2<=1e-9:
+        q4_recovery_available=True
+    elif 0 < next_pv_start < len(slots):
+        dawn_reserve=_slot_reserve_kwh(plant,slots[next_pv_start])
+        inventory_before_release=soc_trace[next_pv_start-1]
+        start_soc=min(dawn_reserve,max(0.0,inventory_before_release-q2))
+        target_soc=min(plant.capacity_kwh,
+            plant.capacity_kwh*min(100.0,plant.normal_sell_cutoff_pct+5.0)/100.0)
+        forecast_end=(slots[next_pv_end-1].start+timedelta(minutes=slots[next_pv_end-1].minutes)
+                      if next_pv_end is not None and next_pv_start<next_pv_end<=len(slots) else None)
+        ev_end_after=None
+        if planned_ev is not None:
+            ev_start,ev_end=planned_ev
+            dawn_at=slots[next_pv_start].start
+            dawn_end=slots[next_pv_end-1].start+timedelta(minutes=slots[next_pv_end-1].minutes) if forecast_end else None
+            if ev_end>dawn_at and (dawn_end is None or ev_start<dawn_end):
+                if dawn_end is None or ev_end>dawn_end:
+                    q4_unavailable_reason='committed EV plan ends after the covered tomorrow PV period'
+                else:ev_end_after=ev_end
+        if (start_soc+1e-9>=target_soc and ev_end_after is None and
+                (next_pv_end is None or next_pv_start>=next_pv_end)):
+            q4_recovery_available=True
+        elif q4_unavailable_reason:
+            q4_recovery_available=False
+        elif (next_pv_end is not None and next_pv_start<next_pv_end<=len(slots)):
+            q4_recovery_available,q4_replacement=_q4_recovery_requirement(
+                slots[next_pv_start:next_pv_end],plant,start_soc,q2,target_soc,ev_end_after)
+            if not q4_recovery_available:
+                # Coverage is complete, so this is a resolved zero Q4. Keep
+                # Q2 conditional against the actual load displaced by release.
+                # Retaining all Q2 is the only possible recovery qualification;
+                # if even that cannot reach target, no Q2 is unconditional.
+                q4_recovery_available=True
+                q4_replacement=q2
+        elif not q4_unavailable_reason:
+            q4_unavailable_reason='covered tomorrow PV forecast is incomplete before the recovery target is reached'
+        if q4_recovery_available:
+            q4=min(q2,max(0.0,q2-q4_replacement))
+            if next_cycle_complete:
+                nxt_deadline=slots[next_pv_end-1].start+timedelta(minutes=slots[next_pv_end-1].minutes)
+        if next_pv_end is not None and next_pv_start<next_pv_end<=len(slots):
+            replacement_obligation=_q2_grid_load_obligation(
+                slots[next_pv_start:next_pv_end],plant,
+                min(q2,q4_replacement))
     # Inventory required for the current household service window is a
     # separate optional arbitrage tranche from Q2/Q4. Releasing it means
     # later direct grid-to-load supply; it never implies grid-to-ESS charging.
     load_reserved_obligation = _q2_grid_load_obligation(
         slots[current_pv_start:next_pv_start], plant, current_need)
-    if q4 < 1e-8:
+    if q4 < 1e-6:
         q4 = 0.0
     q2_curve = tuple((slots[i].start,
                       min(q2, max(0.0, soc_trace[i] - _slot_reserve_kwh(plant, slots[i]))))
@@ -773,7 +861,7 @@ def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
     # availability window.  Prices after that reset belong to a later physical
     # tranche and cannot defer this inventory.
     q4_deadline = (slots[next_pv_start].start
-                   if next_cycle_complete and current_pv_start < next_pv_start < len(slots) else None)
+                   if q4_recovery_available and current_pv_start < next_pv_start < len(slots) else None)
     q4_slot_capacity = tuple(
         (slots[i].start, _stored_export_capacity_kwh(plant, slots[i]))
         for i in range(current_pv_start, next_pv_start)
@@ -793,7 +881,8 @@ def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
                         q4_saleable, q4_replacement, nxt_deadline, q4_deadline,
                         q4_availability, q4_slot_capacity,
                         replacement_obligation, load_reserved_obligation,
-                        tuple(flows), (), next_cycle_complete)
+                        tuple(flows), (), next_cycle_complete,q4_recovery_available,
+                        q4_unavailable_reason)
 
 
 def _q2_grid_load_obligation(slots: list[Slot], plant: Plant,
@@ -1228,6 +1317,9 @@ def _profitable_extra_q2_kwh(plant: Plant, slots: list[Slot], plan: PhysicalPlan
 
 
 def decide(plant: Plant, slots: list[Slot], *, next_pv_start: int,
-           next_pv_end: Optional[int]) -> tuple[PhysicalPlan, Decision]:
-    p = vo(plant, slots, next_pv_start=next_pv_start, next_pv_end=next_pv_end)
+           next_pv_end: Optional[int],
+           planned_ev: Optional[tuple[datetime,datetime]] = None,
+           q2_cycle_complete: Optional[bool] = None) -> tuple[PhysicalPlan, Decision]:
+    p = vo(plant, slots, next_pv_start=next_pv_start, next_pv_end=next_pv_end,
+           planned_ev=planned_ev,q2_cycle_complete=q2_cycle_complete)
     return p, va(plant, slots, p)

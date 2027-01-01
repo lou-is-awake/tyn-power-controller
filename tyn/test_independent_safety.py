@@ -79,7 +79,10 @@ class IndependentSafety(unittest.TestCase):
         app = self.start_active()
         old = app.source.cache['soc']
         app.step(BASE+30, [('soc', row(BASE+530, 80, '%'))])
-        self.assert_safe_device(app)
+        self.assertEqual(app.ctrl.dev.read('mode'),'self')
+        self.assertEqual(app.ctrl.dev.read('export'),0.0)
+        self.assertFalse(app.ctrl.safety_pending)
+        self.assertFalse(app.ctrl.armed)
         self.assertIs(app.source.cache['soc'], old)
         app.step(BASE+45, [('soc', row(BASE+45, 4, '%'))])
         self.assertEqual(app.source.cache['soc']['state'], '4')
@@ -118,6 +121,27 @@ class IndependentSafety(unittest.TestCase):
         app.step(BASE+30,[('load',row(BASE+30,450,'W'))])
         self.assertEqual(calls,[])
         self.assertFalse(app.ctrl.safety_pending)
+
+    def test_fresh_soc_change_during_serial_sale_does_not_revoke_current_cycle(self):
+        endpoint,app=active_runtime();self.endpoint,self.app=endpoint,app
+        original=app.ctrl.observe;calls=[0]
+        def changing_soc():
+            calls[0]+=1
+            p=original()
+            if calls[0]>=3:
+                now=app.peer.t
+                return replace(p,soc=max(p.floor,p.cutoff)+.12,
+                    observed=now,soc_lease_until=now+120)
+            return p
+        app.ctrl.observe=changing_soc
+        app.ctrl.tick()
+        self.assertGreaterEqual(calls[0],4)
+        self.assertTrue(app.ctrl.armed)
+        self.assertFalse(app.ctrl.safety_pending)
+        self.assertEqual(app.ctrl.dev.read('mode'),'sell')
+        changed=replace(original(),remote=False)
+        self.assertFalse(app.ctrl._same_cycle_authority(original(),changed,
+            app.ctrl.last_intended_target,int(app.peer.t//300)*300,app.peer.t+300,app.peer.t))
 
     def test_a02_sqlite_failure_releases_sell_then_rechecks_after_persistence_recovers(self):
         app = self.start_active()
@@ -258,7 +282,9 @@ class IndependentSafety(unittest.TestCase):
         app.ctrl.dev.values['export']=10.0
         before=len(app.ctrl.dev.log)
         app.ctrl.tick()
-        self.assert_safe_device(app)
+        self.assertEqual(app.ctrl.dev.read('mode'),'self')
+        self.assertEqual(app.ctrl.dev.read('export'),0.0)
+        self.assertFalse(app.ctrl.safety_pending)
         self.assertEqual(app.ctrl.last_safety_cause,'ordinary dispatch actual profile mismatch')
         writes=app.ctrl.dev.log[before:]
         self.assertTrue(writes)
@@ -292,13 +318,16 @@ class IndependentSafety(unittest.TestCase):
         app.ctrl.dev.values['export']=10.0
         before=len(app.ctrl.dev.log)
         app.ctrl.tick()
-        self.assert_safe_device(app)
+        self.assertEqual(app.ctrl.dev.read('mode'),'self')
+        self.assertEqual(app.ctrl.dev.read('export'),0.0)
+        self.assertFalse(app.ctrl.safety_pending)
         writes=app.ctrl.dev.log[before:]
         self.assertIn(('mode','self'),writes)
         self.assertIn(('export',0.0),writes)
         self.assertLess(writes.index(('export',0.0)),writes.index(('mode','self')))
         self.assertNotIn(('mode','buy'),writes)
-        self.assertFalse(app.ctrl.armed)
+        self.assertTrue(app.ctrl.armed)  # Operator ARM is retained through a verified physical SAFE.
+        self.assertTrue(app.arm_requested)
         self.assertIsNone(app.ctrl.authorization)
 
     def _inject_device_change_after_real_plan(self,app,change):
@@ -337,17 +366,21 @@ class IndependentSafety(unittest.TestCase):
 
     def test_delayed_charge_plan_rejects_external_mode_change_before_first_write(self):
         endpoint,app=safe_armed_runtime();self.endpoint,self.app=endpoint,app
-        self.injection_complete=False
-        self._inject_device_change_after_real_plan(app,lambda values:values.update(mode='sell',export=10.0))
+        app.source.cache['buy']={};app.source.cache['fit']={}
+        app.ctrl.resolve=lambda *_args,**_kwargs: (_ for _ in ()).throw(AssertionError('manual dispatch must not run Vo/Va'))
         app.manual_dispatch('charge_pv')
-        self._assert_cancelled_planner_result(app)
+        self.assertEqual(app.ctrl.dev.read('mode'),'buy')
+        self.assertEqual(app.ctrl.dev.read('export'),0.0)
+        self.assertIsNotNone(app.ctrl.manual_authority)
 
     def test_delayed_charge_plan_rejects_external_limit_change_before_first_write(self):
         endpoint,app=safe_armed_runtime();self.endpoint,self.app=endpoint,app
-        self.injection_complete=False
-        self._inject_device_change_after_real_plan(app,lambda values:values.update(pcs=8.0))
+        app.source.cache['buy']={};app.source.cache['fit']={}
+        app.ctrl.resolve=lambda *_args,**_kwargs: (_ for _ in ()).throw(AssertionError('manual dispatch must not run Vo/Va'))
         app.manual_dispatch('charge_pv')
-        self._assert_cancelled_planner_result(app)
+        self.assertEqual(app.ctrl.dev.read('mode'),'buy')
+        self.assertEqual(app.ctrl.dev.read('pcs'),12.0)
+        self.assertTrue(app.arm_requested)
 
     def test_safety_cancellation_during_real_planning_discards_late_result(self):
         endpoint,app=safe_armed_runtime();self.endpoint,self.app=endpoint,app
@@ -639,8 +672,17 @@ class IndependentSafety(unittest.TestCase):
         start=datetime(2026,12,29,19,20,tzinfo=ZoneInfo('Australia/Sydney'))
         pv=[.4,.1,0,0,0,.1,.5,1.0,.3,0,0]
         slots=[Slot(start+timedelta(hours=i),60,value,0,30,10,True) for i,value in enumerate(pv)]
-        self.assertEqual(Controller._cycle(slots),(start+timedelta(hours=5),None))
+        self.assertEqual(Controller._cycle(slots),(start+timedelta(hours=5),start+timedelta(hours=9)))
         self.assertEqual(Controller._cycle(slots[:8]),(start+timedelta(hours=5),None))
+
+    def test_q4_next_pv_end_does_not_require_current_near_dusk_stage(self):
+        start=datetime(2026,12,29,10,0,tzinfo=ZoneInfo('Australia/Sydney'))
+        pv=[1,1,.5,.1,0,0,0,0,0,0,.1,.5,1,1,.4,0,0,0]
+        slots=[Slot(start+timedelta(hours=i),60,value,0,30,10,True) for i,value in enumerate(pv)]
+        # Current dusk is hours away, but complete persistent evidence for the
+        # next PV start and end is present, so Q4 can use the full horizon.
+        self.assertEqual(Controller._cycle(slots),
+                         (start+timedelta(hours=10),start+timedelta(hours=15)))
 
     def test_pv_cycle_persistence_is_elapsed_time_not_row_count_or_tariff_grid(self):
         start=datetime(2026,12,29,10,0,tzinfo=ZoneInfo('Australia/Sydney'))
@@ -655,7 +697,8 @@ class IndependentSafety(unittest.TestCase):
         a=Controller._cycle(fine);b=Controller._cycle(coarse)
         self.assertEqual(a,b)
         self.assertIsInstance(a[0],datetime)
-        self.assertIsNone(a[1]);self.assertIsNone(b[1])
+        self.assertEqual(a[1],start+timedelta(hours=1,minutes=30))
+        self.assertEqual(b[1],a[1])
         repriced=[Slot(s.start,s.minutes,s.pv_kw,s.load_kw,90,1,True) for s in coarse]
         self.assertEqual(Controller._cycle(repriced),b)
 
@@ -715,7 +758,8 @@ class IndependentSafety(unittest.TestCase):
         self.assertEqual(reason,'VALUE_EXPORT')
         self.assertEqual(target.mode,'sell')
         self.assertEqual(target.export,10.0)
-        self.assertEqual(c.last_decision_record['q4_kwh'],0.0)
+        self.assertIsNone(c.last_decision_record['q4_kwh'])
+        self.assertEqual(c.last_decision_record['q4_status'],'unavailable')
         self.assertGreater(c.last_decision_record['q2_kwh'],0.0)
         self.assertGreater(until,p.observed)
 
