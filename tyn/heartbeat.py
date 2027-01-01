@@ -2,9 +2,12 @@
 from __future__ import annotations
 import threading
 import time
+from bisect import bisect_left
 
 
 class IndependentHeartbeat(threading.Thread):
+    DIAGNOSTIC_RETENTION_SECONDS=72*60*60
+
     def __init__(self, controller, *, period=30.0):
         super().__init__(name='tyn-safety-heartbeat', daemon=True)
         if period <= 0: raise ValueError('heartbeat period')
@@ -79,3 +82,33 @@ class IndependentHeartbeat(threading.Thread):
                 self.safe_verifications.append({'verified_monotonic':float(after),
                     'observed_complete_monotonic':ended,
                     'reason':getattr(self.controller,'last_safety_cause',None)})
+            self._prune_diagnostics(ended)
+
+    def _prune_diagnostics(self, now):
+        cutoff=float(now)-self.DIAGNOSTIC_RETENTION_SECONDS
+        # The periodic series are parallel chronological arrays. Compute one
+        # prefix from both clocks so their values remain aligned. If nothing
+        # expired, avoid copying or walking any diagnostic history.
+        periodic_expired=max(
+            bisect_left(self.deadlines,cutoff),
+            bisect_left(self.scheduled_deadlines,cutoff))
+        if periodic_expired:
+            del self.deadlines[:periodic_expired]
+            del self.scheduled_deadlines[:periodic_expired]
+            del self.periodic_lateness[:periodic_expired]
+
+        executions_expired=bisect_left(self.executions,cutoff)
+        if executions_expired:
+            del self.executions[:executions_expired]
+
+        # Both timestamps in a verification record must still be in-window.
+        # The series is chronological by verification and completion time.
+        verified_expired=bisect_left(
+            self.safe_verifications,cutoff,
+            key=lambda row:float(row['verified_monotonic']))
+        completed_expired=bisect_left(
+            self.safe_verifications,cutoff,
+            key=lambda row:float(row['observed_complete_monotonic']))
+        safe_expired=max(verified_expired,completed_expired)
+        if safe_expired:
+            del self.safe_verifications[:safe_expired]

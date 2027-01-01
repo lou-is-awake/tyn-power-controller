@@ -1,13 +1,13 @@
 {
   "project": "TYN Power Controller",
   "display_name": "TYN Power Controller",
-  "version": "1.0.6",
-  "candidate_status": "Version 1.06 source; offline checks passed; desktop/landscape review and live HA validation remain pending.",
+  "version": "1.0.7",
+  "candidate_status": "Version 1.07 source; offline checks passed; no live HA operation claimed.",
   "source_basis": {
     "repository": "https://github.com/lou-is-awake/tyn-power-controller",
-    "baseline_commit": "e4e76560eeaa6804380fcf545bad89276ae0d76c"
+    "baseline_commit": "d08c3c420d2297f60d327b3629f11b43a0cd1d05"
   },
-  "change": "Consolidate current documentation; apply the independently accepted actuator precision correction with canonical two-decimal writes, positive ±0.01 readback tolerance, exact SAFE zero and mode, unchanged physical limits and authority checks, and no Vo/Va changes; integrate the independently accepted dashboard #8 offline candidate. Full browser render and live HA remain unverified.",
+  "change": "Bound process-local heartbeat diagnostics to 72 hours; document valid held load/AC values in profile learning; suppress identical SQLite writes while preserving timestamped observations, corrected prices and durable transitions; create climate schema at startup and prune hourly, retrying after rollback. No dashboard, Vo/Va or commissioning changes.",
   "source_handling": {
     "credentials_in_package": false,
     "site_entity_ids_in_package": false,
@@ -15,38 +15,30 @@
     "test_data": "synthetic only"
   },
   "verification": {
-    "status": "Combined offline checks passed; desktop/landscape and live HA verification pending.",
+    "status": "Offline regression checks passed; no current-release desktop/landscape browser review or live HA validation claimed.",
     "focused": {
-      "command": "python3 -B -m unittest test_engine test_independent_safety test_native_qualification test_dashboard_two_chart test_fractional_actuator_precision test_observe_preview_and_transactions -q",
-      "run": 202,
-      "passed": 200,
-      "skipped": 2,
+      "command": "python3 -B -m unittest test_heartbeat_retention test_db_write_tightening -q",
+      "run": 12,
+      "passed": 12,
+      "skipped": 0,
       "failed": 0
     },
     "full": {
       "command": "python3 -B -m unittest discover -q",
-      "run": 354,
-      "passed": 352,
+      "run": 366,
+      "passed": 364,
       "skipped": 2,
       "failed": 0
     },
-    "dashboard_acceptance_evidence": "offline accepted; hashes verified for 4 supplied files",
-    "desktop_landscape_render": "pending; Chromium/browser rendering unavailable",
     "renderer": {
       "command": "dashboard_html pipe to node test_dashboard_chart_render.js",
       "passed": true
     },
+    "desktop_landscape_render": "not repeated; dashboard unchanged",
     "live_commissioning": false,
     "production_operations": false,
-    "prior_version_1_05_runtime_results": {
-      "baseline_commit": "e971d2404a0aead498def1e6afc369eb439ad447",
-      "full_run": 342,
-      "full_passed": 340,
-      "full_skipped": 2,
-      "full_failed": 0,
-      "not_evidence_of_1_06_use": true
-    },
+    "container_image_build": false,
     "github_writes_during_verification": false
   },
-  "display_version": "Version 1.06"
+  "display_version": "Version 1.07"
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## Version 1.07 — bounded diagnostics and database write reduction
+
+- Retain process-local, timestamped heartbeat diagnostic history for 72 hours; no additional persistent recorder. Preserve heartbeat cadence, checks and SAFE behavior.
+- Document why valid, held load and AC values still contribute to historical profile learning after live freshness expires, without qualifying as fresh input for current adjustments or dispatch.
+- Reduce redundant SQLite writes for unchanged local state, observed price intervals, same-timestamp observations, inactive warnings and identical journal state. Preserve new samples, changed values, source timestamps, history, safety transitions and commit boundaries.
+- Create the climate table at startup and prune its two-day history hourly instead of on every wake; retry pruning after rollback.
+
 ## Version 1.06 — actuator precision, dashboard fixes and documentation
 
 - Canonicalize numeric actuator setpoints to two decimal places before writes and use the same canonical target for authorization and readback. Positive numeric readbacks within inclusive ±0.01 native units match; SAFE zero and mode remain exact, and physical limits and authority checks remain in force. No Vo/Va calculation changes.

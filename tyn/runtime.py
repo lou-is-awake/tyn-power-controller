@@ -807,6 +807,7 @@ class Runtime:
         except INVALID+(sqlite3.Error,) as exc:
             try:db.rollback()
             except sqlite3.Error:pass
+            self.local.climate_pruned_hour=None
             self.d,self.local.ev=saved
             self.local.d=self.d
             self.local.l=self.source.local_learning=self.d['local']
@@ -881,11 +882,13 @@ class Runtime:
         try:call()
         except sqlite3.Error:
             db.execute('ROLLBACK TO '+point);db.execute('RELEASE '+point)
+            self.local.climate_pruned_hour=None
             self.d,self.local.ev,self.source.inputs,self.local.l=before
             self.local.d=self.d;self.local.l=self.d['local'];self.source.local_learning=self.local.l
             raise
         except Exception as exc:
             db.execute('ROLLBACK TO '+point);db.execute('RELEASE '+point)
+            self.local.climate_pruned_hour=None
             self.d,self.local.ev,self.source.inputs,self.local.l=before
             self.local.d=self.d;self.local.l=self.d['local'];self.source.local_learning=self.local.l
             self.errors[name]={'type':type(exc).__name__,'stage':name}

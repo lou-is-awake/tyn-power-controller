@@ -1,6 +1,6 @@
-# TYN Power Controller documentation — Version 1.06
+# TYN Power Controller documentation — Version 1.07
 
-These guides describe Version 1.06 (Supervisor version `1.0.6`). Dashboard offline tests passed; rendered desktop/landscape review and live HA validation remain pending.
+These guides describe Version 1.07 (Supervisor version `1.0.7`). Offline regression tests passed; no current-release desktop/landscape review or live HA validation is claimed.
 
 ## Current guides
 
@@ -12,9 +12,9 @@ These guides describe Version 1.06 (Supervisor version `1.0.6`). Dashboard offli
 - [AI-assisted setup](AI_INSTALL.md): read-only mapping review and privacy boundaries.
 - [Dependencies](DEPENDENCIES.md): runtime, image and upstream platform dependencies.
 - [IP provenance](IP_PROVENANCE.md), [third-party inventory](THIRD_PARTY_INVENTORY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
-- [Changelog](CHANGELOG.md) and [Version 1.06 verification summary](RELEASE_TEST_SUMMARY.md).
+- [Changelog](CHANGELOG.md) and [Version 1.07 verification summary](RELEASE_TEST_SUMMARY.md).
 - [Source allowlist](SOURCE_ALLOWLIST.md): shipped file classes and privacy exclusions.
 
 ## Release boundary
 
-Version 1.06 includes the actuator precision correction, dashboard presentation updates and consolidated documentation. The combined offline suite passed; desktop/landscape rendering and live device verification remain pending. The developer’s one-install use report applies to Version 1.05 only. Synthetic tests do not establish general hardware qualification. No support, update or compatibility promise is made.
+Version 1.07 bounds process-local heartbeat diagnostics, documents held-state load/AC learning, reduces redundant SQLite writes and prunes climate history hourly. The previous actuator precision correction and dashboard are unchanged. The full offline suite passed; no current-release desktop/landscape browser review or live device verification is claimed. The developer’s one-install use report applies to Version 1.05 only. Synthetic tests do not establish general hardware qualification. No support, update or compatibility promise is made.

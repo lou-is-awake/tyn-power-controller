@@ -1,4 +1,4 @@
-# Dependencies and build inputs — Version 1.06
+# Dependencies and build inputs — Version 1.07
 
 ## Packaged runtime
 
@@ -21,4 +21,6 @@ The repository’s documented test images for Home Assistant Core and Eclipse Mo
 
 ## Scope
 
-This inventory describes the Version 1.06 candidate source tree, dependency pins and manifest. It does not certify arbitrary hardware, integration versions, retailer plans, regions, or deployment environments. Recheck the source allowlist, dependency pins, assembled image SBOM, and notices when reconciling a later release.
+This inventory describes the Version 1.07 release source tree, dependency pins and manifest. It does not certify arbitrary hardware, integration versions, retailer plans, regions, or deployment environments. Recheck the source allowlist, dependency pins, assembled image SBOM, and notices when reconciling a later release.
+
+The retained `SBOM-test-image.spdx.json` is historical direct-input evidence for an earlier development test image, including that earlier image’s licensing description. It is not a Version 1.07 image SBOM or licence declaration; this release’s source is GPL-3.0-only as stated in `LICENSE.txt` and `NOTICE.txt`. No Version 1.07 container image build or image qualification is claimed.

@@ -84,6 +84,7 @@ class Local:
         self.db,self.s=db,source
         db.execute('CREATE TABLE IF NOT EXISTS forecast_state(id INTEGER PRIMARY KEY, data TEXT)')
         db.execute('CREATE TABLE IF NOT EXISTS samples(t INTEGER PRIMARY KEY, home REAL, ac REAL)')
+        db.execute('CREATE TABLE IF NOT EXISTS climate(t INTEGER PRIMARY KEY, dew REAL,rh REAL,room REAL)')
         # First-install migration is one SQLite transaction: local preferences,
         # learned PV state, EV handover meter and receipt appear together. On
         # restart the already committed local row wins; no actuator authority
@@ -100,7 +101,11 @@ class Local:
         if 'evening' in self.d:source.inputs=replace(source.inputs,**self.d['evening'])
     def save(self):
         self.d['ev']=asdict(self.ev)
-        self.db.execute('UPDATE forecast_state SET data=? WHERE id=1',(json.dumps(self.d,allow_nan=False),))
+        encoded=json.dumps(self.d,allow_nan=False)
+        # Runtime state is serialized frequently, including after read-only
+        # passes. Do not dirty SQLite pages when the durable state is byte-for-
+        # byte unchanged; changed safety, plan, or forecast state still commits.
+        self.db.execute('UPDATE forecast_state SET data=? WHERE id=1 AND data IS NOT ?',(encoded,encoded))
         if not getattr(self,'batch',False):self.db.commit()
     def profile(self):
         a=self.l
@@ -230,14 +235,19 @@ class Local:
         self.sample(get('ac','kW'),get('energy','kWh'),**opts)
         t=self.s.clock()
         dew,rh,room=get('dew','°C'),get('humidity','%'),get('room','°C')
-        self.db.execute('CREATE TABLE IF NOT EXISTS climate(t INTEGER PRIMARY KEY, dew REAL,rh REAL,room REAL)')
         # `t` is the native wall clock (float). SQLite INTEGER PRIMARY KEY is
         # an exact rowid alias and rejects a fractional REAL with
         # SQLITE_MISMATCH. Use integer epoch seconds for this second-resolution
         # diagnostic history; the higher-resolution telemetry table retains
         # its REAL timestamp and its own quality flags.
-        self.db.execute('INSERT OR REPLACE INTO climate VALUES(?,?,?,?)',(int(t),dew,rh,room))
-        self.db.execute('DELETE FROM climate WHERE t<?',(t-2*86400,))
+        self.db.execute('INSERT INTO climate VALUES(?,?,?,?) ON CONFLICT(t) DO UPDATE SET dew=excluded.dew,rh=excluded.rh,room=excluded.room WHERE climate.dew IS NOT excluded.dew OR climate.rh IS NOT excluded.rh OR climate.room IS NOT excluded.room',(int(t),dew,rh,room))
+        # Keep the two-day reporting window; prune at startup and each UTC
+        # hour, so physical retention is 48h plus at most the hourly cadence.
+        # Runtime clears this marker when its transaction/savepoint rolls back.
+        prune_hour=int(t//3600)
+        if getattr(self,'climate_pruned_hour',None)!=prune_hour:
+            self.db.execute('DELETE FROM climate WHERE t<?',(t-2*86400,))
+            self.climate_pruned_hour=prune_hour
         if not getattr(self,'batch',False):self.db.commit()
         start=dt(t).replace(hour=17,minute=0,second=0,microsecond=0)
         if dt(t).hour*60+dt(t).minute<450:start-=timedelta(days=1)

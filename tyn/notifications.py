@@ -92,7 +92,7 @@ class HealthWarnings:
             elif prior==1 and not active:
                 self.db.execute('INSERT OR REPLACE INTO health_warning_state VALUES(?,?,?)',(category,0,float(now)))
                 events.append({'kind':'health_recovery','category':category,'at':float(now)})
-            elif not active and row:
+            elif not active and row and prior!=0:
                 self.db.execute('UPDATE health_warning_state SET active=0,since=? WHERE category=?',(float(now),category))
             elif not row:
                 self.db.execute('INSERT OR IGNORE INTO health_warning_state VALUES(?,?,?)',(category,0,float(now)))

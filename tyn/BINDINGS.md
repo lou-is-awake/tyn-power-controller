@@ -1,4 +1,4 @@
-# Entity bindings reference — Version 1.06
+# Entity bindings reference — Version 1.07
 
 Paste each map as a JSON object string in the matching App configuration option. Use **Developer Tools → States** to choose actual IDs and verify units, states, timestamps, and forecast attributes. All example IDs below are generic placeholders. Never copy a display name into a binding. All required native keys must be present and IDs must be unique. `fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, `ev_energy`, and `soc_liveness` are optional; the two EV bindings must be supplied together. A clean start leaves `legacy_bindings` as `{}`; only an intentional one-time import uses the complete 39-key legacy map, with an optional paired AC override extension. Six control bindings are commissioning-only.
 
@@ -10,7 +10,7 @@ When the app-owned shade model is enabled, startup makes one authenticated read 
 
 | Key | Meaning / expected source | Domain, units or values | Example | Verify |
 |---|---|---|---|---|
-| `ac` | Air-conditioning electrical load observation for the AC/EV load model | sensor; kW | `sensor.example_ac` | Numeric, nonnegative kW; stale AC suppresses AC/EV measurement updates but does not by itself invalidate SOC/grid plant status |
+| `ac` | Air-conditioning electrical load observation for the AC/EV load model | sensor; kW | `sensor.example_ac` | Numeric, nonnegative kW; a valid unchanged value may contribute to held-state Recorder/profile aggregates beyond its 300-second live-dispatch freshness window, but does not qualify for current AC/EV adjustments. Invalid, unavailable, absent, future-dated, or transport-gap samples do not qualify. Stale AC alone does not invalidate SOC/grid plant status. |
 | `alarms` | Inverter alarm state | sensor; recognized no-alarm/clear state | `sensor.example_alarms` | Inspect current textual state; unknown/fault blocks economics |
 | `api` | HA/plant API health | sensor; OK/healthy state | `sensor.example_api` | Current healthy state |
 | `backup` | Backup reserve setting | number; % | `number.example_backup` | Numeric percent matches inverter setting |
@@ -29,7 +29,7 @@ When the app-owned shade model is enabled, startup makes one authenticated read 
 | `ev_power` | Optional direct upstream EV charger/circuit instantaneous power for actual session reporting and load decomposition | sensor; W or kW, nonnegative | `sensor.example_ev_power` | Use the existing native power entity for the EV charger/circuit. A real unchanged state and true zero are valid. Configure together with cumulative `ev_energy`. Do not infer it from whole-home load minus AC or create a TYN meter. |
 | `ev_energy` | Optional direct upstream cumulative EV energy meter | sensor; Wh or kWh, nonnegative | `sensor.example_ev_energy` | Use the verified cumulative energy source; an independently owned HA integration meter may supply this companion reading. Configure together with `ev_power`. A reset is reported as a gap and does not create energy. |
 | `humidity` | Relative humidity | sensor; % | `sensor.example_humidity` | 0–100 percent |
-| `load` | Total household/site load observation for current EV/load adjustments | sensor; W | `sensor.example_load` | Includes the established household total boundary; do not choose EV-excluded base load. If stale, the direct measurement is omitted and the already-qualified load forecast remains separate; the role cannot contribute to a training bucket unless fresh. |
+| `load` | Total household/site load observation for current EV/load adjustments | sensor; W | `sensor.example_load` | Includes the established household total boundary; do not choose EV-excluded base load. A valid unchanged numeric value can contribute to held-state Recorder/profile aggregates after its 120-second live-dispatch freshness window; it is not a fresh current-load adjustment. Invalid, unavailable, absent, future-dated, or transport-gap samples do not qualify. |
 | `poll` | Solcast poll/issue timestamp | sensor; ISO timestamp | `sensor.example_poll` | Valid past poll time; inspect source update |
 | `power_now` | Solcast current PV power | sensor; W | `sensor.example_power_now` | Power-now reading, fresh; not a forecast array |
 | `pv` | Plant/net PV power observation for the PV adjustor | sensor; W | `sensor.example_pv` | Plant PV boundary; distinguish string/gross PV and Total PV. A missing or stationary report suspends the measured-PV adjustor only; it is not replaced with zero and does not by itself invalidate fresh SOC/grid state. |

@@ -67,8 +67,10 @@ class Ingest(Peer):
         self.checked=False
         db.commit()
     def gap(self,t):
-        self.db.execute('INSERT OR REPLACE INTO telemetry(t) VALUES(?)',(t,))
-        self.db.execute('INSERT OR REPLACE INTO telemetry_quality VALUES(?,?,?,?,?,?)',(t,0,0,0,0,0))
+        self.db.execute('INSERT INTO telemetry(t) VALUES(?) ON CONFLICT(t) DO UPDATE SET home=NULL,ac=NULL,pv=NULL,soc=NULL,ev=NULL '
+            'WHERE telemetry.home IS NOT NULL OR telemetry.ac IS NOT NULL OR telemetry.pv IS NOT NULL OR telemetry.soc IS NOT NULL OR telemetry.ev IS NOT NULL',(t,))
+        self.db.execute('INSERT INTO telemetry_quality VALUES(?,?,?,?,?,?) ON CONFLICT(t) DO UPDATE SET home=0,ac=0,pv=0,soc=0,ev=0 '
+            'WHERE telemetry_quality.home<>0 OR telemetry_quality.ac<>0 OR telemetry_quality.pv<>0 OR telemetry_quality.soc<>0 OR telemetry_quality.ev<>0',(t,0,0,0,0,0))
         self.grid_chart_events.clear()
         self.grid_chart_cursor_at=None
         self.grid_chart_cursor_value=None
@@ -204,7 +206,10 @@ class Ingest(Peer):
             pair=app.source._prices(r,t)
             if pair.confirmed and not pair.fault and pair.duration>0:
                 source_times=[stamp(r[k].get('last_reported') or r[k]['last_updated']) for k in ('buy','fit')]
-                self.db.execute('INSERT OR REPLACE INTO chart_prices(slot,start_at,end_at,buy,fit,source_at) VALUES(?,?,?,?,?,?)',
+                self.db.execute('INSERT INTO chart_prices(slot,start_at,end_at,buy,fit,source_at) VALUES(?,?,?,?,?,?) '
+                    'ON CONFLICT(slot) DO UPDATE SET start_at=excluded.start_at,end_at=excluded.end_at,buy=excluded.buy,fit=excluded.fit,source_at=excluded.source_at '
+                    'WHERE chart_prices.start_at IS NOT excluded.start_at OR chart_prices.end_at IS NOT excluded.end_at '
+                    'OR chart_prices.buy IS NOT excluded.buy OR chart_prices.fit IS NOT excluded.fit OR chart_prices.source_at IS NOT excluded.source_at',
                     (float(pair.slot),float(pair.slot),float(pair.slot+pair.duration),float(pair.buy),float(pair.fit),max(source_times)))
         except (KeyError,TypeError,ValueError,OverflowError):
             # An unconfirmed, unavailable, or incoherent pair creates no
@@ -250,9 +255,11 @@ class Ingest(Peer):
                      plan.ev_plan_start<=t<plan.ev_plan_end and
                      not (plan.ev_plan_expires_at and t>=plan.ev_plan_expires_at) else 0.)
             home=max(0.,load/1000-planned)
-        self.db.execute('INSERT OR REPLACE INTO telemetry VALUES(?,?,?,?,?,?)',
+        self.db.execute('INSERT INTO telemetry VALUES(?,?,?,?,?,?) ON CONFLICT(t) DO UPDATE SET home=excluded.home,ac=excluded.ac,pv=excluded.pv,soc=excluded.soc,ev=excluded.ev '
+            'WHERE telemetry.home IS NOT excluded.home OR telemetry.ac IS NOT excluded.ac OR telemetry.pv IS NOT excluded.pv OR telemetry.soc IS NOT excluded.soc OR telemetry.ev IS NOT excluded.ev',
             (t,home,ac,pv,soc,ev))
-        self.db.execute('INSERT OR REPLACE INTO telemetry_quality VALUES(?,?,?,?,?,?)',
+        self.db.execute('INSERT INTO telemetry_quality VALUES(?,?,?,?,?,?) ON CONFLICT(t) DO UPDATE SET home=excluded.home,ac=excluded.ac,pv=excluded.pv,soc=excluded.soc,ev=excluded.ev '
+            'WHERE telemetry_quality.home IS NOT excluded.home OR telemetry_quality.ac IS NOT excluded.ac OR telemetry_quality.pv IS NOT excluded.pv OR telemetry_quality.soc IS NOT excluded.soc OR telemetry_quality.ev IS NOT excluded.ev',
             (t,int(home is not None),int(ac is not None),int(pv is not None),int(soc is not None),int(ev is not None)))
         if self.pruned!=t//86400:
             self.db.execute('DELETE FROM telemetry WHERE t<?',(t-9*86400,))

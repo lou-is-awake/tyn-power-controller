@@ -139,10 +139,10 @@ class Journal:
         self.db.commit()
     def latch(self,value=None):
         if value is not None:
-            with self.db: self.db.execute('UPDATE latch SET reached=?',(value,))
+            with self.db: self.db.execute('UPDATE latch SET reached=? WHERE reached IS NOT ?',(value,value))
         return bool(self.db.execute('SELECT reached FROM latch').fetchone()[0])
     def mark(self,dirty,phase):
-        with self.db: self.db.execute('UPDATE state SET dirty=?, phase=? WHERE id=1',(dirty,phase))
+        with self.db: self.db.execute('UPDATE state SET dirty=?, phase=? WHERE id=1 AND (dirty IS NOT ? OR phase IS NOT ?)',(dirty,phase,dirty,phase))
     def phase(self): return self.db.execute('SELECT phase FROM state').fetchone()[0]
     def dirty(self): return bool(self.db.execute('SELECT dirty FROM state').fetchone()[0])
     def arm_requested(self):

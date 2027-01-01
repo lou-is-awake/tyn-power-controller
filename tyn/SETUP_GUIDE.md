@@ -1,4 +1,4 @@
-# Setup and first start — Version 1.06
+# Setup and first start — Version 1.07
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
@@ -31,7 +31,7 @@ The App configuration schema includes eleven options:
 | `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
 | `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
 | `profile_seed` | `"{}"` | JSON string for optional validated profile import |
-| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.06 does not publish a TYN EV sensor |
+| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.07 does not publish a TYN EV sensor |
 | `legacy_notifications_retired` | `false` | Notification migration guard |
 | `health_notifications_enabled` | `true` | Independent health and planned-EV overrun notifications |
 | `notify_service` | `""` | Optional HA notification service name |
@@ -62,7 +62,7 @@ Examples in `native_bindings.example.json` use placeholders. Replace them with a
 5. Start manually. Check the App log and dashboard for healthy inputs and clear reasons for any blocked or incomplete state. Confirm no control service writes occur in observe-only mode.
 6. Leave the app disarmed. Resolve errors at their actual upstream source; do not bypass validation with guessed mappings.
 
-A fresh install seeds an empty/untrained learner and a zero-valued profile marked incomplete. It does not invent prior history. Profile learning requires seven complete days of qualified local load/AC observations before the profile is complete. A validated dated Recorder import is an optional migration path; see `PROFILE_SEED.example.json` and the profile section in `OPERATIONS.md`. No prior helper entities are required for a clean installation.
+A fresh install seeds an empty/untrained learner and a zero-valued profile marked incomplete. It does not invent prior history. Profile learning requires seven complete days of qualified local load/AC observations before the profile is complete. Valid unchanged numeric load/AC states may remain in held-state Recorder aggregates beyond live-dispatch freshness (load 120 seconds; AC 300 seconds); this does not qualify them for current control adjustments. Invalid, unavailable, absent, future-dated, or transport-gap samples do not count. A validated dated Recorder import is an optional migration path; see `PROFILE_SEED.example.json` and the profile section in `OPERATIONS.md`. No prior helper entities are required for a clean installation.
 
 ## Installation scope
 
@@ -78,6 +78,8 @@ Use the exact 24 helper means only when the existing Recorder automation trace p
 
 
 
-## Upgrade from Version 1.05
+## Upgrade from Version 1.06
 
 Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The optional native EV meter bindings are not inserted automatically into an existing `native_bindings` object; configure `ev_power` and `ev_energy` together only when established upstream meter entities are available. Existing external EV meter/session/notification automations remain independently owned. `soc_liveness` is also optional and is not added automatically. First-run and restart ARM intent remains durable; saved ARM is re-evaluated through SAFE and current authority checks rather than replaying an old command.
+
+Version 1.07 does not introduce new bindings, settings, commissioning steps or changes to ownership. Existing commissioning and restart authority checks remain in place.
