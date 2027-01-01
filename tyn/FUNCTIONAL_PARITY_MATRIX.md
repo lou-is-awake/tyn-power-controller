@@ -88,7 +88,7 @@
 |---|---|---|
 | 90-second CPU-bound planner stall | `test_independent_safety.LongSafetyStress.test_90s_cpu_bound_planner_stall` | Passed in the separately recorded 0.9.27 stress run; not rerun because heartbeat/safety code is unchanged. |
 | 90-second synchronous planner I/O stall | `test_independent_safety.LongSafetyStress.test_90s_synchronous_planner_io_stall` | Passed in the separately recorded 0.9.27 stress run; not rerun because heartbeat/safety code is unchanged. |
-| Routine regression suite | `python3 -B -m unittest discover -q` | 242 tests: 240 passed, 2 opt-in 90-second stress cases skipped in routine run. Both 0.9.27 opt-in long stress cases passed (180.067 s total); heartbeat code is unchanged in 0.9.29. The separately invoked 0.9.27 stress results are recorded in `CANDIDATE_EVIDENCE.md`. |
+| Routine regression suite | `python3 -B -m unittest discover -q` | 242 tests: 240 passed, 2 opt-in 90-second stress cases skipped in routine run. Both 0.9.27 opt-in long stress cases passed (180.067 s total); heartbeat code is unchanged in 0.9.29. (Historical 0.9.27 evidence; not rerun for Version 1.00.) |
 | Source archive integrity | `PACKAGE_MANIFEST.json`, `SHA256SUMS`, staged Docker COPY/import test | Final .29 archive checks every package file and its per-file SHA-256. |
 
 ## Real limitations and cutover gates

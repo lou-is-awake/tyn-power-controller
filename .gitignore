@@ -1,0 +1,43 @@
+# Python and local development artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Private deployment configuration, credentials, and site data
+.env
+.env.*
+!.env.example
+secrets.yaml
+secrets.yml
+*.pem
+*.key
+*.local.json
+native_bindings.json
+control_bindings.json
+legacy_bindings.json
+profile_seed.json
+private/
+local/
+data/
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+
+# Intermediate or private test evidence
+/CANDIDATE_EVIDENCE.md
+/evidence/
+test-results/
+playwright-report/
+*.bundle
+*.zip
