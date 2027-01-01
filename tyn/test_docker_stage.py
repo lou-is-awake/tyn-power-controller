@@ -14,7 +14,7 @@ class DockerStageTests(unittest.TestCase):
                 copies.extend(parts[1:-1])
         runtime={'app_entry.py','ha_app.py','native.py','runtime.py','host.py','bridge.py',
                  'forecaster.py','executor.py','heartbeat.py','runtime_types.py','services.py',
-                 'migration.py','native_bridge.py','engine.py','transport.py','dashboard.py','elevated.py'}
+                 'migration.py','native_bridge.py','engine.py','transport.py','dashboard.py','elevated.py','notifications.py','recorder_recovery.py'}
         self.assertTrue(runtime <= set(copies),f'missing runtime modules: {sorted(runtime-set(copies))}')
         with tempfile.TemporaryDirectory(prefix='tyn-docker-stage-') as td:
             stage=pathlib.Path(td)

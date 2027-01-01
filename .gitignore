@@ -30,6 +30,8 @@ data/
 *.sqlite
 *.sqlite3
 *.sqlite3-*
+*.input-health
+.input-health-*
 *.db
 *.db-*
 *.log

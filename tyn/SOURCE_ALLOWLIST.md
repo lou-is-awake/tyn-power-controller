@@ -1,6 +1,6 @@
-# Source allowlist — Version 1.07
+# Source allowlist — Version 1.08
 
-This source tree is TYN Power Controller Version 1.07; Supervisor machine version is `1.0.7`. This maintenance release bounds process-local heartbeat diagnostics, clarifies held-state learning, reduces redundant SQLite writes and prunes climate history hourly. It introduces no dashboard updates. Offline verification is recorded in the release summary; no live deployment or current-release browser review is claimed. It includes the runtime source, tests, configuration, generic examples, license/notices and the current operator documentation listed below. The manifest and `tyn/SHA256SUMS` cover the shipped source tree (excluding their self-references). The two new offline regression modules are `tyn/test_heartbeat_retention.py` and `tyn/test_db_write_tightening.py`.
+This source tree is TYN Power Controller Version 1.08; Supervisor machine version is `1.0.8`. This maintenance release reconnects native inputs after transport failure, adds bounded persistent warning reminders, uses HA Recorder for historical PV and daily load-profile reconstruction, and reconciles current PV diagnostics. Offline verification is recorded in the release summary; no live deployment or current-release browser review is claimed. The manifest and `tyn/SHA256SUMS` cover the shipped runtime source, tests, generic examples, configuration, licence/notices and operator documentation, excluding their self-references.
 
 ## Current documentation shipped
 

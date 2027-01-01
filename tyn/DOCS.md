@@ -1,6 +1,6 @@
-# TYN Power Controller documentation — Version 1.07
+# TYN Power Controller documentation — Version 1.08
 
-These guides describe Version 1.07 (Supervisor version `1.0.7`). Offline regression tests passed; no current-release desktop/landscape review or live HA validation is claimed.
+These guides describe Version 1.08 (Supervisor version `1.0.8`). Offline regression tests passed; no current-release desktop/landscape review or live HA validation is claimed.
 
 ## Current guides
 
@@ -12,9 +12,9 @@ These guides describe Version 1.07 (Supervisor version `1.0.7`). Offline regress
 - [AI-assisted setup](AI_INSTALL.md): read-only mapping review and privacy boundaries.
 - [Dependencies](DEPENDENCIES.md): runtime, image and upstream platform dependencies.
 - [IP provenance](IP_PROVENANCE.md), [third-party inventory](THIRD_PARTY_INVENTORY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
-- [Changelog](CHANGELOG.md) and [Version 1.07 verification summary](RELEASE_TEST_SUMMARY.md).
+- [Changelog](CHANGELOG.md) and [Version 1.08 verification summary](RELEASE_TEST_SUMMARY.md).
 - [Source allowlist](SOURCE_ALLOWLIST.md): shipped file classes and privacy exclusions.
 
 ## Release boundary
 
-Version 1.07 bounds process-local heartbeat diagnostics, documents held-state load/AC learning, reduces redundant SQLite writes and prunes climate history hourly. The previous actuator precision correction and dashboard are unchanged. The full offline suite passed; no current-release desktop/landscape browser review or live device verification is claimed. The developer’s one-install use report applies to Version 1.05 only. Synthetic tests do not establish general hardware qualification. No support, update or compatibility promise is made.
+Version 1.08 adds bounded native-input reconnect, independent persistent-fault reporting, HA Recorder-backed recovery of adaptive PV and seven-day household load, and consistent current PV-model diagnostics. The existing Vo/Va economic rules, actuator precision, authority and 72-hour heartbeat diagnostics are retained. Offline tests passed; no current-release desktop/landscape browser or live installation test is claimed. No support, update or compatibility promise is made.

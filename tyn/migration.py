@@ -172,18 +172,36 @@ def learned(i,st,now,shade):
 
 def update(old,tick,poll,shade,enabled,ob,assessment,generated):
     """Consumes a completed five-minute assessment after the upstream safety gate."""
-    st=dict(t=tick,p=poll,q=int(shade),u=int(enabled),g=generated,m=0.,h=90,s=0,f=0.,a=0.,r=0)
-    if not (enabled and old.get('p')==poll and old.get('q')==st['q'] and old.get('u')==1 and
-            old.get('t')==tick-300 and dt(tick-300).date()==dt(tick).date()):return st
-    m,h,s,f,a,r=(old[k] for k in ('m','h','s','f','a','r'))
+    # A rejected interval is not a new observation. In particular, loss of the
+    # app's own telemetry during a restart must not erase a correction that was
+    # qualified from Home Assistant Recorder. Keep its original timestamps;
+    # normal forecast validity still expires it and it can never authorize a
+    # live dispatch.
     try:
         fw=num(ob['w'])*num(ob['k']);aw=num(assessment['actual'])
         ok=(assessment['reason']=='usable' and ob['t']==tick-300 and ob['p']==poll and
-            0<=tick-255-num(ob['j'])<=345 and 0<=ob['k']<=1 and fw>=500 and aw>=0)
+            0<=tick-255-num(ob['j'])<=345 and 0<=ob['k']<=1 and fw>=500 and aw>=0 and
+            dt(tick-300).date()==dt(tick).date())
     except (KeyError,TypeError,ValueError):ok=False
     if not ok:
-        m*=.8;h=max(60,h-15);s=f=a=r=0
-    else:
+        if not old or not (enabled and old.get('q')==int(shade) and old.get('u')==1):
+            return dict(t=0,e=tick,p=poll,q=int(shade),u=int(enabled),g=0,
+                        m=0.,h=90,s=0,f=0.,a=0.,r=0)
+        # Mark the bin as examined without changing the source-qualified
+        # timestamp/generation or accepted-sample provenance. A gap breaks
+        # consecutive evidence, not the already qualified correction.
+        return dict(old,e=tick,s=0,f=0.,a=0.,r=0)
+    st=dict(t=tick,e=tick,p=poll,q=int(shade),u=int(enabled),g=generated,m=0.,h=90,
+            s=0,f=0.,a=0.,r=0,l=tick-300,aW=aw,why='usable')
+    # Solcast issue timestamps are per-bin evidence, not a model-generation
+    # identity. New independently qualified bins must not wipe correction.
+    if not (enabled and old.get('q')==st['q'] and old.get('u')==1):return st
+    if not old.get('t') or dt(old['t']).date()!=dt(tick).date():return st
+    # A missing/unqualified historical bin breaks the streak; the next
+    # qualified observation may change the retained same-day correction.
+    m,h,s,f,a,r=(old[k] for k in ('m','h','s','f','a','r'))
+    if old.get('e',old.get('t'))!=tick-300:s=f=a=r=0
+    if ok:
         e=max(-1.,min(.95,1-aw/fw))
         if not m:
             if e>.2 and fw-aw>=400:

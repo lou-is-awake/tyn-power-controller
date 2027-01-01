@@ -1,4 +1,4 @@
-# Setup and first start — Version 1.07
+# Setup and first start — Version 1.08
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
@@ -21,7 +21,7 @@ Configure upstream integrations independently, then map their Home Assistant ent
 
 This release uses Australia/Sydney for local display, schedule and day-boundary behavior. There is no install-time time-zone option. `ForecastSettings.timezone_name` is a source-level setting with an Australia/Sydney default; changing that field alone does not change all fixed Sydney consumers. These are entity-source expectations, not a bundled integration or general compatibility certification. `BINDINGS.md` lists each role, required domain, unit/value expectations, and whether it is optional. Optional fallback weather and environment roles may be omitted. Do not substitute guessed or similarly named entities.
 
-The App configuration schema includes eleven options:
+The App configuration schema includes twelve options:
 
 | Option | Default | Purpose |
 |---|---|---|
@@ -31,9 +31,10 @@ The App configuration schema includes eleven options:
 | `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
 | `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
 | `profile_seed` | `"{}"` | JSON string for optional validated profile import |
-| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.07 does not publish a TYN EV sensor |
+| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.08 does not publish a TYN EV sensor |
 | `legacy_notifications_retired` | `false` | Notification migration guard |
 | `health_notifications_enabled` | `true` | Independent health and planned-EV overrun notifications |
+| `health_fault_reminder_minutes` | `30` | Persistent health warning repeat interval (30–1440 minutes); existing installations use 30 if omitted. |
 | `notify_service` | `""` | Optional HA notification service name |
 | `notify_target_kind` | `entity` | `entity` for a native `notify.*` entity (uses `notify.send_message`); `service` for a legacy service alias such as `notify.example_mobile` |
 
@@ -62,7 +63,7 @@ Examples in `native_bindings.example.json` use placeholders. Replace them with a
 5. Start manually. Check the App log and dashboard for healthy inputs and clear reasons for any blocked or incomplete state. Confirm no control service writes occur in observe-only mode.
 6. Leave the app disarmed. Resolve errors at their actual upstream source; do not bypass validation with guessed mappings.
 
-A fresh install seeds an empty/untrained learner and a zero-valued profile marked incomplete. It does not invent prior history. Profile learning requires seven complete days of qualified local load/AC observations before the profile is complete. Valid unchanged numeric load/AC states may remain in held-state Recorder aggregates beyond live-dispatch freshness (load 120 seconds; AC 300 seconds); this does not qualify them for current control adjustments. Invalid, unavailable, absent, future-dated, or transport-gap samples do not count. A validated dated Recorder import is an optional migration path; see `PROFILE_SEED.example.json` and the profile section in `OPERATIONS.md`. No prior helper entities are required for a clean installation.
+A fresh install seeds an empty/untrained learner and a zero-valued profile marked incomplete. It does not invent prior history. The production profile learner reads seven complete local days of aligned HA Recorder hourly power means from the configured load, AC and optional EV power sources. A valid complete prior HA record may therefore qualify on the first eligible daily read; no prior App telemetry is required. Missing/invalid statistics retain the previous dated complete profile, if any. Historic means never establish live-dispatch freshness (load 120 seconds; AC 300 seconds). A validated dated Recorder import is an optional migration path; see `PROFILE_SEED.example.json` and the profile section in `OPERATIONS.md`. No prior helper entities are required for a clean installation.
 
 ## Installation scope
 
@@ -70,7 +71,7 @@ The package declares amd64, Python 3.12 slim pinned in `Dockerfile`, Home Assist
 
 ## Optional one-time dated Recorder profile import
 
-A clean install may leave `profile_seed` as `{}`; it learns forward from its own independently qualified observations. If upgrading an existing App whose previously verified 24-hour helper profile has no date/completeness metadata in App storage, an operator can supply one private `profile_seed` in **Configuration**. This is one small summary import; TYN does not request 168 history rows repeatedly or increase normal polling.
+A clean install may leave `profile_seed` as `{}`; it derives the basic load profile from qualified historical HA Recorder means. If upgrading an existing App whose previously verified 24-hour helper profile has no date/completeness metadata in App storage, an operator can supply one private `profile_seed` in **Configuration**. This seed is imported once; normal profile maintenance uses a bounded daily HA Recorder read (with a retry after a genuine reconnect if the prior read failed), not repeated polling of the entire history.
 
 The seed uses Australia/Sydney local midnights and must contain exactly the schema shown in `PROFILE_SEED.example.json`: `schema` = `tyn.load-profile.v1`; `window_start` and `window_end` as offset-bearing ISO datetimes at local midnight exactly seven Sydney calendar days apart; `completed_at` as the actual Recorder automation completion timestamp; `hourly_mean_kw` as the exact 24 hourly base means in kW; and `evidence` with `source` = `recorder.get_statistics`, `hourly_records` = `168`, `complete` and `aligned` = `true`, the actual automation `trace_ref`, `statistic_ids` keyed as `home_ex_ev` and `ac`, and formula `max(0, home_ex_ev_mean_kw - max(0, ac_mean_kw - 0.012))`. The completion timestamp must not be future-dated or more than eight days old when first applied. The code validates the schema, seven Sydney calendar-day boundaries, completion age, 24 finite 0–20 kW values, evidence fields, and one-time digest. A DST transition can make the seven-day UTC interval 167 or 169 hours while the seed still requires 168 records; such a seed is not accepted. Do not invent or pad an hour. It cannot independently prove an external Recorder trace, so the supplied `trace_ref` and statistic IDs must point to the actual complete automation run.
 
@@ -78,8 +79,8 @@ Use the exact 24 helper means only when the existing Recorder automation trace p
 
 
 
-## Upgrade from Version 1.06
+## Upgrade from a preceding release
 
 Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The optional native EV meter bindings are not inserted automatically into an existing `native_bindings` object; configure `ev_power` and `ev_energy` together only when established upstream meter entities are available. Existing external EV meter/session/notification automations remain independently owned. `soc_liveness` is also optional and is not added automatically. First-run and restart ARM intent remains durable; saved ARM is re-evaluated through SAFE and current authority checks rather than replaying an old command.
 
-Version 1.07 does not introduce new bindings, settings, commissioning steps or changes to ownership. Existing commissioning and restart authority checks remain in place.
+Version 1.08 introduces no new required entity bindings or commissioning step. The optional persistent-fault reminder interval defaults to 30 minutes for existing installs. Existing ownership and restart authority checks remain in place. Confirm the configured source sensors have Recorder history and hourly power statistics; an App restart does not require re-seeding a valid prior profile.

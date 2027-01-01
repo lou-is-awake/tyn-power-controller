@@ -5,13 +5,14 @@ from math import isfinite
 from pathlib import Path
 from runtime import Peer
 from native import Ingest, NATIVE, REQUIRED_NATIVE, mapping, eid
-from transport import Supervisor
+from transport import Supervisor,CoreUnavailable
 from executor import DispatchSettings
 from dashboard import make_server
 from host import Policy, migrate as migrate_policy
 from forecaster import ForecastInputs
 from migration import import_local,load_startup_migration,local_timestamp
-from notifications import Notifier,HealthWarnings
+from notifications import Notifier,HealthWarnings,InputHealthWatchdog
+from services import AuthoritativeProfile
 
 INPUT_KEYS = set(REQUIRED_NATIVE)
 CONTROL_KEYS = {'mode','export','pcs','charge','discharge','backup'}
@@ -56,6 +57,8 @@ def parse_options(options):
     ev_reporting=options.get('ev_reporting_enabled',False)
     legacy_retired=options.get('legacy_notifications_retired',False)
     health_notifications=options.get('health_notifications_enabled',True)
+    reminder=options.get('health_fault_reminder_minutes',30)
+    if type(reminder) is not int or not 30<=reminder<=1440:raise ValueError('health fault reminder minutes must be 30–1440')
     notify_service=options.get('notify_service','')
     notify_target_kind=options.get('notify_target_kind','entity')
     if (type(ev_reporting) is not bool or type(legacy_retired) is not bool or
@@ -130,7 +133,7 @@ def fresh_start_seed():
             'policy_snapshot':policy, 'startup_plans':{}, 'active':False,
             'meter_baseline':0.0, 'session_start':0.0, 'session_energy':0.0}
 
-def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=None):
+def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=None, history_enabled=False,profile_enabled=False):
     """Create the actual provider/runtime using an injected or Supervisor endpoint.
 
     Observe-only binds only read entities and retains the fake, unwritable device.
@@ -141,22 +144,24 @@ def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=N
     native, controls, enabled, legacy, ev_reporting, legacy_retired, health_notifications, notify_service, notify_target_kind=parse_options(options)
     all_inputs=tuple(native.values())
     connect=ws or _connect
-    read_client=Supervisor({},all_inputs,http=http,ws=connect,token=token,write_enabled=False)
+    read_client=Supervisor({},all_inputs,http=http,ws=connect,token=token,write_enabled=False,history_enabled=history_enabled,
+        profile_roles={role:native[role] for role in ('load','ac','ev_power') if role in native} if profile_enabled else None)
     # The established PV shade model obtains its site geometry from HA's
     # built-in home zone. Read this one stable metadata object at startup; it
     # is not a required native binding, dispatch input, or recurring poll.
     # Missing/invalid geometry leaves shading unqualified instead of guessing.
-    location=None
-    try:
-        zone_client=Supervisor({},('zone.home',),http=http,ws=connect,token=token,write_enabled=False)
-        attrs=zone_client.state('zone.home').get('attributes',{})
-        lat,lon=attrs.get('latitude'),attrs.get('longitude')
-        if (isinstance(lat,(int,float)) and not isinstance(lat,bool) and isfinite(float(lat)) and
-            isinstance(lon,(int,float)) and not isinstance(lon,bool) and isfinite(float(lon)) and
-            -90<=float(lat)<=90 and -180<=float(lon)<=180):
-            location=(float(lat),float(lon))
-    except (KeyError,TypeError,ValueError,RuntimeError,PermissionError):
-        location=None
+    def read_location():
+        try:
+            zone_client=Supervisor({},('zone.home',),http=http,ws=connect,token=token,write_enabled=False)
+            attrs=zone_client.state('zone.home').get('attributes',{})
+            lat,lon=attrs.get('latitude'),attrs.get('longitude')
+            if (isinstance(lat,(int,float)) and not isinstance(lat,bool) and isfinite(float(lat)) and
+                isinstance(lon,(int,float)) and not isinstance(lon,bool) and isfinite(float(lon)) and
+                -90<=float(lat)<=90 and -180<=float(lon)<=180):
+                return (float(lat),float(lon))
+        except (AttributeError,KeyError,TypeError,ValueError,RuntimeError,OSError):pass
+        return None
+    location=read_location()
     seed=load_startup_migration(path)
     if seed is not None:
         snap=seed['policy_snapshot']
@@ -211,7 +216,11 @@ def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=N
         dispatch=dispatch_settings() if enabled else None,
         preview_dispatch=dispatch_settings())
     app.control_enabled=enabled
+    if profile_enabled:app.profile_worker=AuthoritativeProfile(read_client.profile_hourly_statistics)
     app.d['site_geometry_source']='zone.home' if location is not None else 'unavailable'
+    # A cold start during a Core outage may miss zone.home. Recheck only
+    # on fresh connection, off the control path, if geometry was absent.
+    if history_enabled:app.site_geometry_reader=read_location
     # The authenticated Supervisor client owns the constrained MQTT and notify
     # service methods; the runtime's HA gateway remains command-only.
     app.device=control_client if control_client else None
@@ -219,9 +228,17 @@ def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=N
     app.notifier=(Notifier(app.j.db,app.device,notify_service,True,kinds={'start','stop'},target_kind=notify_target_kind)
         if enabled and legacy_retired and notify_service else None)
     app.health_notifier=(Notifier(app.j.db,app.device,notify_service,True,
-        kinds={'beyond_plan','health_warning','health_recovery'},target_kind=notify_target_kind)
+        kinds={'beyond_plan','health_warning','health_reminder','health_recovery'},target_kind=notify_target_kind)
         if enabled and health_notifications and notify_service else None)
-    app.health_warnings=HealthWarnings(app.j.db,app.health_notifier)
+    reminder_seconds=options.get('health_fault_reminder_minutes',30)*60
+    app.health_warnings=HealthWarnings(app.j.db,app.health_notifier,reminder_seconds=reminder_seconds)
+    # Independent warning path: only a configured notify service, with no
+    # shared SQLite connection or control authority. During a confirmed input
+    # fault one bounded read of a configured input qualifies Core availability.
+    report=(lambda title,message:control_client.notify(notify_service,title,message,target_kind=notify_target_kind)) if app.health_notifier else None
+    probe=(lambda:read_client.state(native['api'])) if report else None
+    receipt=None if path==':memory:' or report is None else os.fspath(path)+'.input-health'
+    app.input_watchdog=InputHealthWatchdog(app,report,probe,receipt,reminder_seconds=reminder_seconds)
     profile_seed=options.get('profile_seed','{}')
     if profile_seed.strip() not in ('','{}'):
         # The Local method changes only profile fields and its one-time receipt;
@@ -255,20 +272,52 @@ def main():
     token=os.environ.get('SUPERVISOR_TOKEN')
     if not token: raise RuntimeError('Supervisor did not inject SUPERVISOR_TOKEN')
     data=Path('/data'); data.mkdir(parents=True,exist_ok=True)
-    app=build_runtime(options,path=str(data/'tyn.sqlite3'),token=token)
+    app=build_runtime(options,path=str(data/'tyn.sqlite3'),token=token,history_enabled=True,profile_enabled=True)
     server=make_server(app,'0.0.0.0',8099)
     stopped=threading.Event()
     for sig in (signal.SIGINT,signal.SIGTERM): signal.signal(sig,lambda *_:stopped.set())
-    event_thread=threading.Thread(target=lambda: _events(app),name='tyn-ha-events',daemon=True)
+    event_thread=threading.Thread(target=lambda: _events(app,stopped),name='tyn-ha-events',daemon=True)
     event_thread.start()
+    health_thread=threading.Thread(target=lambda:app.input_watchdog.run(stopped),name='tyn-input-health',daemon=True)
+    health_thread.start()
+    profile_thread=threading.Thread(target=lambda:app.profile_worker.run(stopped),name='tyn-recorder-profile',daemon=True)
+    profile_thread.start()
     web_thread=threading.Thread(target=server.serve_forever,name='tyn-dashboard',daemon=True)
     web_thread.start()
     print('TYN Power Controller started: '+app.dashboard_name,flush=True)
     try: stopped.wait()
     finally:
+        stopped.set();profile_thread.join(timeout=1)
         server.shutdown(); web_thread.join(timeout=5); server.server_close()
-        app.stop(); event_thread.join(timeout=5)
+        stopped.set()
+        event_thread.join(timeout=25)
+        health_thread.join(timeout=5)
+        app.stop()
 
-def _events(app):
-    app.peer.run(app,time.time)
+def _events(app,stopped=None,clock=time.time,monotonic=time.monotonic,backoff=(1.,2.,4.,8.,15.,30.,60.)):
+    """One stream owner, bounded and interruptible retry for transport loss."""
+    log=logging.getLogger('tyn.input_stream')
+    stopped=stopped if stopped is not None else threading.Event()
+    if not backoff or any(x<0 for x in backoff):raise ValueError('input backoff')
+    attempt=0
+    while not stopped.is_set() and not app.closed:
+        began=monotonic()
+        try:
+            app.peer.run(app,clock,stop_event=stopped)
+            if stopped.is_set() or app.closed:return
+            raise CoreUnavailable('subscription ended')
+        except (CoreUnavailable,ConnectionError,TimeoutError,EOFError) as exc:
+            if stopped.is_set() or app.closed:return
+            if monotonic()-began>=60.:attempt=0
+            delay=backoff[min(attempt,len(backoff)-1)];attempt+=1
+            app.errors['input_stream']='disconnected; retrying fresh subscription'
+            log.warning('input_stream_retry exception_type=%s delay_seconds=%s',type(exc).__name__,delay)
+            stopped.wait(delay)
+        except Exception as exc:
+            # Fail closed on an unknown invariant/programming error. Do not
+            # start a second stream or bury it under retry spam; watchdog and
+            # independent safety continue to report the stalled runtime.
+            app.errors['input_stream']='fatal subscription failure: '+type(exc).__name__
+            log.error('input_stream_fatal exception_type=%s',type(exc).__name__)
+            return
 

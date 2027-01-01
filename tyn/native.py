@@ -1,7 +1,7 @@
 """Native provider adapter for the Home Assistant App composition root."""
 from runtime import Peer,Runtime,READ,EXTRA,ROLES,eid,row,stamp,value,iso,example_inputs,dt
 from executor import DispatchSettings
-from transport import Supervisor
+from transport import Supervisor,StateUnavailable
 import json,signal,threading
 import sqlite3
 
@@ -358,6 +358,16 @@ class Ingest(Peer):
                 data[k].append(dict(start=iso(a),end=iso(b),mean=totals[j]/width,min=low[j],max=high[j]))
         return data
     def state(self,role):return self.states[role]
+    def recorder_history(self,roles,start,end):
+        """Read only a fixed subset of physically bound Recorder entities."""
+        allowed={'pv','soc','power_now','poll','running','grid','remote','field','ems','alarms'}
+        if not getattr(self.core,'history_enabled',False):raise PermissionError('history disabled')
+        if (not isinstance(roles,(tuple,list)) or not roles or len(roles)>len(allowed) or
+            len(set(roles))!=len(roles) or any(role not in allowed or role not in self.ids for role in roles)):
+            raise PermissionError('history role binding')
+        physical=[self.ids[role] for role in roles]
+        rows=self.core.history(physical,start,end)
+        return {role:rows.get(self.ids[role],[]) for role in roles}
     def grid_power_observation(self):
         state=self.grid_power
         item={'value_w':None,'age_seconds':None,'status':'unavailable','source_time':None}
@@ -400,20 +410,27 @@ class Ingest(Peer):
         physical=self.ids[k.split('.')[1]]
         response=self.core._request(method,path,dict(data,entity_id=physical))
         return {'service_response':{k:response['service_response'][physical]}}
-    def run(self,app,clock):
+    def run(self,app,clock,stop_event=None):
         app.check_owner()
         if app.peer is not self or self.listeners or not app.stream.acquire(False):raise RuntimeError('owner')
         def ready():
             for k,v in self.ids.items():
-                x=self.core.state(v)
+                if stop_event is not None and stop_event.is_set():return
+                # The subscription may reopen before an integration has
+                # registered every entity after a Core restart. Absence remains
+                # invalid input; later native events can populate it. Never
+                # carry the old connection's value into a new authority lease.
+                try:x=self.core.state(v)
+                except StateUnavailable:x={}
                 if k=='voltage':self.voltage=x
                 elif k=='grid_power':self.grid_power=x or {}
                 else:self.states[eid(k)]=x
+            if stop_event is not None and stop_event.is_set():return
             self.t=clock()
             app.connect()
         try:
             for event in self.core.events(ready,True,idle=True):
-                if app.closed:return
+                if app.closed or (stop_event is not None and stop_event.is_set()):return
                 # A chart-only grid update is screened against the current
                 # ingest clock before Runtime.step receives any planning
                 # inputs. Define the clock before looking at the event so the

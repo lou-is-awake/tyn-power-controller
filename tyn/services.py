@@ -2,8 +2,62 @@
 from dataclasses import asdict, replace
 from datetime import timedelta
 import json
+import logging,threading
 from migration import Session,dt,num,weather,evening,compile_base,update,stamp
 from host import value
+
+
+class AuthoritativeProfile:
+    """One off-lock HA Recorder read per local date/connection generation.
+
+    The worker owns no runtime or SQLite reference. Runtime stages only its
+    validated immutable 24-hour profile. A committed profile date is the
+    durable acceptance marker; losing a transaction does not lose the result.
+    """
+    def __init__(self,reader):
+        self.reader=reader
+        self.lock=threading.Lock();self.requested=threading.Event()
+        self.generation=0;self.connected=False
+        self.key=None;self.pending=None;self.result=None
+        self.log=logging.getLogger('tyn.profile')
+
+    def new_connection(self):
+        with self.lock:
+            self.generation+=1;self.connected=True
+            self.key=self.pending=self.result=None
+
+    def disconnected(self):
+        with self.lock:
+            self.connected=False
+            self.key=self.pending=self.result=None
+
+    def request(self,start,end):
+        with self.lock:
+            if not self.connected:return ('pending',None)
+            key=(self.generation,start,end)
+            if self.key!=key:
+                self.key=self.pending=key;self.result=None;self.requested.set()
+            return self.result if self.result is not None else ('pending',None)
+
+    def run(self,stopped):
+        while not stopped.is_set():
+            if not self.requested.wait(.5):continue
+            with self.lock:
+                job=self.pending;self.pending=None;self.requested.clear()
+            if job is None or stopped.is_set():continue
+            _,start,end=job
+            try:
+                raw=self.reader(start,end)
+                profile=compile_base(raw['home_ex_ev'],raw['ac'],end)
+                result=('ready',tuple(profile))
+            except Exception as exc:
+                # Missing or invalid source data is a failed attempt, never
+                # substitute local samples, zeroes or a partial date. Do not
+                # log HA entity names, payloads or credentials.
+                self.log.warning('authoritative_profile_unavailable exception_type=%s',type(exc).__name__)
+                result=('failed',None)
+            with self.lock:
+                if self.connected and self.key==job:self.result=result
 
 def hourly(gateway,eid):
     if eid not in gateway.inputs or not eid.startswith('weather.'):raise PermissionError('weather')

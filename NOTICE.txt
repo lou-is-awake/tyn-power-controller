@@ -1,4 +1,4 @@
-TYN Power Controller — Version 1.07
+TYN Power Controller — Version 1.08
 Project: TYN Power Controller
 App slug: tyn
 

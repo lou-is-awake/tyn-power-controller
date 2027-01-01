@@ -169,6 +169,86 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertEqual(stale['qualification'],'learner generation outside 420-second validity')
         self.assertEqual(stale['correction_percent'],70.0)
 
+    def test_recorder_replay_correction_applies_to_current_snapshot_and_diagnostics(self):
+        from recorder_recovery import replay
+        from test_recorder_recovery import RecorderRecovery,state
+        from types import SimpleNamespace
+        _,app=self.make_app()
+        app.connect(reconcile_safe=False)
+        now=float(app.peer.t);slot=int(now//300)*300
+        base=slot-1200
+        issue=base-240
+        app.source.cache['poll']=dict(app.source.cache['poll'],state=iso(issue))
+        app.local.l['shade']=False
+        app.local.l['adaptive']=True
+        app.source.restore_forecast(app.local.l)
+        prior=dict(t=base,e=base,p=issue,q=0,u=1,g=base+45,m=0.,h=90,s=0,f=0.,a=0.,r=0)
+        app.local.l['raw']=dict(prior)
+        app.local.l['shaded']=dict(prior,q=1)
+        older=app.source.physical_snapshot(slot)
+        self.assertIsNotNone(older)
+        self.assertEqual(older['forecast_metadata']['pv_adjustment']['adaptive_reduction'],0.)
+        # The dashboard's intentionally frozen chart is from a prior solve;
+        # its metadata must not be paired with the newly recovered local model.
+        app.ctrl.precomputed_vo=dict(slot=slot,at=now,
+            dispatch=app.preview_dispatch,snapshot=older,plan=SimpleNamespace(flows=[]))
+        history=RecorderRecovery().fixture(base)
+        recovered=replay(app.source,app.local.l,history,now)
+        self.assertIsNotNone(recovered)
+        app.local.l.update({k:recovered[k] for k in ('raw','shaded')})
+        fresh=app.source.physical_snapshot(slot)
+        adjustment=fresh['forecast_metadata']['pv_adjustment']
+        self.assertTrue(adjustment['adaptive_qualified'])
+        self.assertGreater(adjustment['adaptive_reduction'],0)
+        self.assertAlmostEqual(adjustment['effective_pv_kw'],
+            adjustment['raw_p50_kw']*(1-adjustment['adaptive_reduction']),places=5)
+        ui=NativeDashboardRuntime(app).state()['forecast_model']
+        self.assertEqual(ui['pv_adjustment'],adjustment)
+        self.assertEqual(ui['adaptive_state']['qualification'],'qualified')
+        self.assertGreater(ui['adaptive_state']['correction_percent'],0)
+        self.assertIsNotNone(ui['adaptive_state']['last_accepted_bin_at'])
+        self.assertEqual(ui['adaptive_state']['sample_power_w'],2100.)
+        self.assertEqual(app.ctrl.dev.log,[])
+
+    def test_connect_starts_off_lock_recorder_recovery_without_actuator_work(self):
+        from threading import Event
+        from recorder_recovery import ROLES
+        from test_recorder_recovery import RecorderRecovery
+        import time
+        _,app=self.make_app()
+        now=float(app.peer.t);slot=int(now//300)*300
+        base=slot-1200
+        issue=base-240
+        app.peer.states[eid('poll')]=dict(app.peer.states[eid('poll')],state=iso(issue))
+        app.local.l['shade']=False
+        app.local.l['adaptive']=True
+        app.source.restore_forecast(app.local.l)
+        prior=dict(t=base,e=base,p=issue,q=0,u=1,g=base+45,m=0.,h=90,s=0,f=0.,a=0.,r=0)
+        app.local.l['raw']=dict(prior)
+        app.local.l['shaded']=dict(prior,q=1)
+        started=Event();release=Event();calls=[]
+        self.addCleanup(release.set)
+        def read(roles,start,end):
+            calls.append((roles,start,end))
+            started.set()
+            if not release.wait(2):raise TimeoutError
+            return RecorderRecovery().fixture(base)
+        app.peer.core.history_enabled=True
+        app.peer.recorder_history=read
+        app.connect(reconcile_safe=False)
+        self.assertTrue(started.wait(1))
+        self.assertTrue(app.online)
+        self.assertEqual(app.local.l['raw']['m'],0.)
+        self.assertEqual(calls,[(ROLES,base-360,slot-300+45)])
+        self.assertEqual(app.ctrl.dev.log,[])
+        release.set()
+        limit=time.monotonic()+2
+        while app.history_recovery_result is None and time.monotonic()<limit:time.sleep(.01)
+        self.assertIsNotNone(app.history_recovery_result)
+        app.wake('auto')
+        self.assertGreater(app.local.l['raw']['m'],0)
+        self.assertEqual(app.ctrl.dev.log,[])
+
     def test_forecast_timeline_pairs_raw_and_adjusted_pv_at_each_native_timestamp(self):
         _,app=self.make_app()
         app.connect(reconcile_safe=False)
@@ -593,9 +673,9 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertIn('Vo/Va quantities unavailable',html)
         self.assertNotIn('Number(vd.q1_kwh||0)',html)
 
-    def test_rejected_contiguous_pv_bin_advances_legacy_decay_state(self):
-        # Legacy collector advances and decays a contiguous model even when a
-        # recorder bin is unusable. It must not silently skip a generation.
+    def test_rejected_contiguous_pv_bin_preserves_last_qualified_model(self):
+        # An unusable Recorder bin blocks only that bin. It must not count as
+        # fresh evidence, decay, or erase the prior qualified correction.
         endpoint,app=self.make_app()
         self.addCleanup(lambda:None if app.closed else app.stop())
         app.connect(reconcile_safe=False)
@@ -611,9 +691,10 @@ class ObservePreviewAndTransactions(TestCase):
                                's':0,'f':0.,'a':0.,'r':0,'q':1,'u':1}
         app.peer.stats=lambda *args: (_ for _ in ()).throw(ValueError('missing recorder bin'))
         app.learn(t)
-        self.assertAlmostEqual(app.local.l['shaded']['m'],.56)
-        self.assertEqual(app.local.l['shaded']['h'],165)
-        self.assertEqual(app.local.l['shaded']['t'],tick)
+        self.assertAlmostEqual(app.local.l['shaded']['m'],.7)
+        self.assertEqual(app.local.l['shaded']['h'],180)
+        self.assertEqual(app.local.l['shaded']['t'],tick-300)
+        self.assertEqual(app.local.l['shaded']['e'],tick)
         self.assertNotEqual(app.errors.get('learning'),'usable')
 
     def test_profile_recalibration_is_once_daily_and_preserves_last_valid_values(self):

@@ -1,6 +1,6 @@
-# TYN Power Controller — Version 1.07
+# TYN Power Controller — Version 1.08
 
-> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime is Version 1.07 (Supervisor version `1.0.7`). This maintenance release reduces redundant recorder writes and bounds process-local heartbeat diagnostic history; it does not change the dashboard or energy decision model. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime is Version 1.08 (Supervisor version `1.0.8`). This maintenance release reconnects after native input interruptions, provides persistent health warnings, and recovers adaptive PV and household-load evidence from Home Assistant Recorder. Existing Vo/Va rules and authority checks are retained. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
 TYN automates electricity buying and selling around household priorities the
 owner configures. It uses the home’s basic load profile and lets the owner
@@ -41,7 +41,7 @@ support matrix. Exact inverter model and firmware, electrical topology,
 retailer plan, tariff region, HA/Supervisor version and upstream integration
 versions are not certified here. The developer previously reported this exact
 Version 1.05 code in use on one installation. That historical report is not
-evidence of Version 1.07 use or hardware qualification; release regression
+evidence of Version 1.08 use or hardware qualification; release regression
 tests are synthetic and offline.
 
 The release manifest targets amd64 Home Assistant Supervisor Apps, HA API

@@ -115,6 +115,9 @@ class Runtime:
         self._last_safe_log_key=None
         self._last_wake_exception_key=None
         self.last_transaction_stage='idle'
+        self.history_recovery_generation=0
+        self.history_recovery_result=None
+        self.history_recovery_started=False
         self.guard=threading.RLock()
         self.stream=threading.Lock()
         self.pending=self.dispatching=self.unclaimed=False
@@ -207,8 +210,12 @@ class Runtime:
         self.ctrl.on_authorization=lambda _record:self.safety_heartbeat.request_check()
         self.safety_heartbeat.start()
         self.online=False
+        # The independent input watchdog must not treat a socket alone as a
+        # healthy stream. A committed fresh runtime pass marks readiness.
+        self.input_session_ready=False
         self.errors={}
         self._health_armed_since=None
+        self._health_economic_paused=False
         self.count=0
         self.next=peer.t
         self.closed=False
@@ -406,9 +413,11 @@ class Runtime:
     @serial
     def connect(self, *, reconcile_safe=True):
         if self.closed or self.online:raise RuntimeError('lifecycle')
+        self.input_session_ready=False
         states=self.peer.subscribe()
         self.source.cache={k:states.get(v) or {} for k,v in self.source.ids.items()}
         self.online=True
+        if getattr(self,'profile_worker',None) is not None:self.profile_worker.new_connection()
         self.next=self.peer.t
         self.ctrl.armed=False
         self.ctrl.cache=None
@@ -416,7 +425,99 @@ class Runtime:
         # enters commissioning and performs the existing unconditional SAFE path.
         if reconcile_safe and not self.release_complete:
             self.safe()
+        self._start_history_recovery()
         self.step(self.peer.t)
+    def _start_history_recovery(self):
+        """Fetch a short Recorder window off-lock; never delays SAFE or live readiness."""
+        reader=getattr(self.peer,'recorder_history',None)
+        if (reader is None or self.history_recovery_started or
+                not getattr(getattr(self.peer,'core',None),'history_enabled',False)):
+            return
+        local=copy.deepcopy(self.local.l)
+        raw=local.get('raw') or {};shaded=local.get('shaded') or {}
+        checkpoint=min(raw.get('t',0) or 0,shaded.get('t',0) or 0)
+        now=float(self.peer.t)
+        from recorder_recovery import recovery_window,config_key
+        window=recovery_window(checkpoint,now)
+        geometry_reader=(getattr(self,'site_geometry_reader',None)
+                         if None in (self.source.inputs.latitude_deg,self.source.inputs.longitude_deg) else None)
+        if window is None and geometry_reader is None:return
+        self.history_recovery_started=True
+        self.history_recovery_generation+=1
+        generation=self.history_recovery_generation
+        inputs=self.source.inputs;settings=self.source.settings
+        baseline=(copy.deepcopy(raw),copy.deepcopy(shaded))
+        def worker():
+            candidate=None
+            frozen_inputs=inputs
+            if geometry_reader is not None:
+                # Zone metadata is optional. A temporary Core startup failure
+                # must not permanently disable geometry-based recovery.
+                location=geometry_reader()
+                if location is not None:
+                    with self.guard:
+                        if generation!=self.history_recovery_generation or not self.online:return
+                        if None in (self.source.inputs.latitude_deg,self.source.inputs.longitude_deg):
+                            self.source.inputs=replace(self.source.inputs,latitude_deg=location[0],longitude_deg=location[1])
+                            self.d['site_geometry_source']='zone.home'
+                    frozen_inputs=replace(inputs,latitude_deg=location[0],longitude_deg=location[1])
+            config=config_key(frozen_inputs,settings)
+            if window is None:return
+            start,end=window
+            try:
+                # A single bounded read for the maximum two-hour outage window.
+                history=reader(('pv','soc','power_now','poll','running','grid','remote','field','ems','alarms'),start,end)
+                from recorder_recovery import replay
+                frozen=type('RecoverySource',(),{'inputs':frozen_inputs,'settings':settings})()
+                candidate=replay(frozen,local,history,now)
+            except Exception:
+                # History is optional learning evidence. It cannot block normal
+                # recovery or change the prior model when missing/malformed.
+                candidate=None
+            with self.guard:
+                if generation==self.history_recovery_generation and self.online:
+                    self.history_recovery_result=(generation,config,baseline,candidate)
+        threading.Thread(target=worker,name='tyn-recorder-recovery',daemon=True).start()
+    def _apply_history_recovery(self):
+        pending=self.history_recovery_result
+        if pending is None:return
+        self.history_recovery_result=None
+        generation,config,baseline,candidate=pending
+        from recorder_recovery import config_key
+        if (generation!=self.history_recovery_generation or candidate is None or
+                config_key(self.source.inputs,self.source.settings)!=config):
+            return
+        # Unqualified live intervals may have advanced the examined marker
+        # while the read was in flight. Reconcile them only when no qualified
+        # evidence changed. Never overwrite newer qualified live observations.
+        prior={}
+        merged={}
+        for index,key in enumerate(('raw','shaded')):
+            current=self.local.l.get(key) or {}
+            before=baseline[index]
+            identity=('t','g','p','q','u','m','h')
+            neither_qualified=(not before.get('t') and not current.get('t') and
+                               not before.get('g') and not current.get('g') and
+                               not before.get('m') and not current.get('m'))
+            if not neither_qualified and any(current.get(k)!=before.get(k) for k in identity):return
+            rec=dict(candidate[key])
+            if current!=before:
+                if current.get('e',current.get('t',0))<before.get('e',before.get('t',0)):return
+                if any(current.get(k,0) for k in ('s','f','a','r')):return
+                examined=current.get('e',current.get('t',0))
+                if examined>rec.get('e',rec.get('t',0)):
+                    rec.update(e=examined,s=0,f=0.,a=0.,r=0)
+            prior[key]=copy.deepcopy(current)
+            merged[key]=rec
+        self.local.l.update(merged)
+        try:
+            self.local.save()
+            self.errors.pop('learning_history',None)
+        except (sqlite3.Error,OSError,ValueError):
+            self.local.l.update(prior)
+            try:self.local.db.rollback()
+            except sqlite3.Error:pass
+            self.errors['learning_history']='Recorder recovery could not be saved'
     @serial
     def safe(self,operator_release=False):
         # This entry point intentionally skips database, telemetry and health gates.
@@ -443,6 +544,13 @@ class Runtime:
             except sqlite3.Error:pass
     @serial
     def disconnect(self):
+        self.input_session_ready=False
+        # Connection outages are reported by the separate input watchdog.
+        # Don't also report a fresh missed-cycle episode immediately after
+        # reconnect before the executor has an ordinary economic grace period.
+        self._health_armed_since=None
+        self._health_economic_paused=True
+        if getattr(self,'profile_worker',None) is not None:self.profile_worker.disconnected()
         # Release an active forced profile while its observed authority is still
         # available; on an outage, safe() records recovery pending and never
         # blind-writes. Clear session authority only after that attempt.
@@ -460,8 +568,13 @@ class Runtime:
         self.ctrl.cache=self.ctrl.sale_slot=None
         self.source.cache={}
         self.source.confirmed=None
+        self.preview_key=None
+        self.preview={'status':'unavailable','reason':'Native input stream disconnected; waiting for fresh observations','read_only':True}
         self.peer.listeners=0
         self.online=False
+        self.history_recovery_generation+=1
+        self.history_recovery_result=None
+        self.history_recovery_started=False
         self.d.pop('bright',None)
         self.local.ev.pending=None
         self.d['ac'].pop('candidate',None)
@@ -494,6 +607,29 @@ class Runtime:
         end=dt(t).replace(hour=0,minute=0,second=0,microsecond=0)
         if dt(t).hour<4 or self.local.l.get('profile_window_end',0)>=end.timestamp():return
         attempt_day=end.date().isoformat()
+        worker=getattr(self,'profile_worker',None)
+        if worker is not None:
+            # Production uses the configured HA Recorder, not the local
+            # telemetry store. This call only checks/stages immutable results;
+            # network and compilation are performed on the background worker.
+            status,profile=worker.request((end-timedelta(days=7)).timestamp(),end.timestamp())
+            if status=='pending':
+                self.errors['profile']='waiting for authoritative Recorder means';return
+            self.profile_attempt_day=attempt_day
+            if status=='failed':
+                self.errors['profile']='missing, invalid or misaligned authoritative Recorder means'
+                if self.d.get('profile_attempt_day')!=attempt_day:
+                    self.d['profile_attempt_day']=attempt_day;self.local.save()
+                return
+            # Keep the result staged until the profile date commits. If this
+            # wake rolls back, the same validated result is applied next wake
+            # without refetching or discarding the previously dated profile.
+            self.d['profile_attempt_day']=attempt_day
+            self.local.l.update(profile_kw=profile,profile_window_end=end.timestamp(),profile_as_of=t)
+            self.local.profile()
+            self.errors.pop('profile',None)
+            self.local.save()
+            return
         if self.profile_attempt_day==attempt_day:return
         # This is the legacy once-daily settled Recorder query, not a five
         # minute retry loop. Keep the prior complete profile if today's read
@@ -712,6 +848,7 @@ class Runtime:
     @serial
     def wake(self,manual):
         t=self.peer.t
+        self._apply_history_recovery()
         if float(self.d.get('manual_until',0.)) and t>=float(self.d['manual_until']):
             self.d['manual_mode']='auto';self.d.pop('manual_until',None)
         self.count+=1
@@ -789,6 +926,8 @@ class Runtime:
                 except Exception:self.errors['notifications']='unavailable'
             self._update_health_warnings(t)
             self.ctrl.mark_runtime_progress()
+            self.input_session_ready=True
+            self.errors.pop('input_stream',None)
             # Prepare the physical Vo result thirty seconds before the next
             # five-minute Amber boundary. Price arrival later triggers Va from
             # this result; the serial executor still performs every live guard.
@@ -910,7 +1049,11 @@ class Runtime:
                 try:
                     monitor.mark_vova_complete(stamp(record['slot_start']),stamp(record['completed_at']))
                 except (TypeError,ValueError,OverflowError):pass
-            expected_to_operate=bool(self.arm_requested and self.dispatch is not None and self.online and not self.closed)
+            manual=self.ctrl.manual_authority
+            manual_valid=bool(manual is not None and self.ctrl.armed and
+                (not manual['until'] or t<manual['until']) and
+                self.ctrl._manual_guard_reason(manual['mode']) is None)
+            expected_to_operate=bool(self.arm_requested and self.dispatch is not None and self.online and not self.closed and not manual_valid)
             if expected_to_operate:
                 if self._health_armed_since is None:self._health_armed_since=float(t)
                 last_success=monitor.last_vova_complete()
@@ -927,16 +1070,15 @@ class Runtime:
             reason=str(self.ctrl.reason or '')
             try:reserve_recovery=reason=='reserve recovery' and self.j.latch() and self.ctrl.last_intended_target is not None
             except sqlite3.Error:reserve_recovery=False
-            manual_active=self.ctrl.manual_authority is not None
-            invalid_dispatch_authority=bool(not manual_active and (
+            invalid_dispatch_authority=bool(not manual_valid and (
                 not self.online or not self.ctrl.writer_owned or not self.ctrl.armed or
                 self.ctrl.safety_pending or not plant.remote or plant.grid=='unknown' or
-                not plant.healthy or not current_price))
+                not plant.healthy or not current_price or manual is not None))
             conditions={
-                'arm_or_authority_loss':bool(self.arm_requested and
-                    (not self.online or not self.ctrl.writer_owned or
+                'arm_or_authority_loss':bool(self.arm_requested and self.online and self.input_session_ready and
+                    (not self.ctrl.writer_owned or
                      (not self.ctrl.armed and not verified_safe and not self.ctrl.safety_pending))),
-                'forced_dispatch_during_authority_failure':bool(forced and invalid_dispatch_authority),
+                'forced_dispatch_during_authority_failure':bool(forced and invalid_dispatch_authority and not self.ctrl.released),
                 'command_readback_safe_or_release_failure':bool(self.ctrl.safety_pending or
                     self.errors.get('release') or self.ctrl.last_dispatch_error),
                 'vo_va_not_completed':bool(expected_to_operate and t-last>=600),
@@ -944,13 +1086,24 @@ class Runtime:
                 'settings_or_persistence_failure':bool(self.persistence_fault or
                     'settings' in self.errors or 'recorder' in self.errors),
             }
+            # Intentional valid manual control pauses economic expectation;
+            # it is not proof a previously missed economic cycle recovered.
+            if manual_valid:
+                self._health_economic_paused=True
+                conditions.pop('vo_va_not_completed',None)
+            elif expected_to_operate and self._health_economic_paused:
+                if last_success and last_success[1]>=self._health_armed_since:
+                    self._health_economic_paused=False
+                elif t-last<600:
+                    conditions.pop('vo_va_not_completed',None)
+            elif not expected_to_operate:self._health_economic_paused=False
             events=monitor.update(conditions, t, {
                 'forced_dispatch_during_authority_failure':60.,
                 'command_readback_safe_or_release_failure':30.})
             for event in events:
-                LOGGER.warning('health_transition at_utc=%s category=%s active=%s',
+                LOGGER.warning('health_transition at_utc=%s category=%s active=%s kind=%s',
                     datetime.fromtimestamp(t,timezone.utc).isoformat(),event['category'],
-                    event['kind']=='health_warning')
+                    event['kind']!='health_recovery',event['kind'])
         except Exception as exc:
             key=type(exc).__name__
             if self.errors.get('health_warnings')!=key:

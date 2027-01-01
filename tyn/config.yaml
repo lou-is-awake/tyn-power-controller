@@ -1,6 +1,6 @@
 name: TYN Power Controller
 slug: tyn
-version: "1.0.7"
+version: "1.0.8"
 description: TYN Power Controller plans electricity buying and selling using configured load, EV and AC forecasts.
 arch:
   - amd64
@@ -24,6 +24,7 @@ options:
   ev_reporting_enabled: false
   legacy_notifications_retired: false
   health_notifications_enabled: true
+  health_fault_reminder_minutes: 30
   notify_service: ""
   # entity preserves the v1.00 notify.send_message entity target behavior.
   notify_target_kind: entity
@@ -37,5 +38,6 @@ schema:
   ev_reporting_enabled: bool
   legacy_notifications_retired: bool
   health_notifications_enabled: bool
+  health_fault_reminder_minutes: int(30,1440)
   notify_service: str
   notify_target_kind: list(entity|service)

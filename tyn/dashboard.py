@@ -1264,9 +1264,13 @@ class NativeDashboardRuntime:
             except Exception:snap=None
             i=self.source.inputs;policy=self.source.policy;settings=self.source.settings
             cache=dict(self.source.cache)
+            # Pair the current model state with the same snapshot generation,
+            # not the deliberately frozen Vo timeline from another cycle.
+            current_pv_state=deepcopy(app.local.l.get('shaded' if settings.pv_shading_enabled else 'raw'))
             armed=c.armed;reason=c.reason;dirty=c.j.dirty()
         timeline_snap=(display_vo[2] if display_vo else snap)
         meta=(timeline_snap or {}).get("forecast_metadata",{})
+        current_model_meta=(snap or {}).get("forecast_metadata",{})
         timeline=[];prices=meta.get("amber_intervals",[])
         # Keep raw Solcast and the provider's already-adjusted PV on one exact
         # native time grid. This is display-only: no forecast is re-derived for
@@ -1366,7 +1370,7 @@ class NativeDashboardRuntime:
                     "hedge_summary":"Preview only", "waiting_comparison":"Preview only"}}
         local=app.local.l
         selected_pv_key='shaded' if settings.pv_shading_enabled else 'raw'
-        pv_state=local.get(selected_pv_key)
+        pv_state=current_pv_state
         if not isinstance(pv_state,dict):pv_state={}
         def state_number(key):
             v=pv_state.get(key)
@@ -1381,7 +1385,7 @@ class NativeDashboardRuntime:
             "persistence_minutes":state_number('h'),"shade_enabled":pv_state.get('q')==1,
             "adaptive_enabled":pv_state.get('u')==1,"sample_power_w":state_number('aW'),
             "source_reason":pv_state.get('why') if isinstance(pv_state.get('why'),str) else None,
-            "qualification":(meta.get('pv_adjustment') or {}).get('adaptive_qualification')}
+            "qualification":(current_model_meta.get('pv_adjustment') or {}).get('adaptive_qualification')}
         saved_method=str(local.get("ev_plan_method","SOC"))
         form_method=saved_method if saved_method in {"SOC","Duration"} else "SOC"
         saved_start=str(local.get("ev_plan_start_time", ""))
@@ -1542,7 +1546,7 @@ class NativeDashboardRuntime:
         profile_days=int(getattr(i,"load_profile_complete_days",0) or 0)
         profile_is_dated=bool(app.local.l.get('profile_as_of'))
         slot_count=len((snap or {}).get('slots',[]))
-        pv_adjustment=meta.get('pv_adjustment') or {}
+        pv_adjustment=current_model_meta.get('pv_adjustment') or {}
         if not snap or not slot_count:
             forecast_status="Unavailable"
             forecast_detail="No valid physical forecast snapshot is available; no values are inferred."
@@ -1728,9 +1732,9 @@ class NativeDashboardRuntime:
                 "load_profile_complete_days":profile_days,"load_profile_dated":profile_is_dated,
                 "pv_adjustment_qualification":pv_adjustment.get('adaptive_qualification')},
             "forecast_model":{"shading":self.draft_settings.pv_shading_enabled,"adaptive":self.draft_settings.pv_adaptive_enabled,"site_geometry":app.d.get("site_geometry_source","unavailable"),"detail":"Persisted app-owned ForecastSettings",
-                "pv_adjustment":meta.get("pv_adjustment"),"adaptive_state":adaptive_state,
-                "learned_pv_active":meta.get("learned_pv_active"),
-                "learned_pv_source":meta.get("learned_pv_source")},
+                "pv_adjustment":current_model_meta.get("pv_adjustment"),"adaptive_state":adaptive_state,
+                "learned_pv_active":current_model_meta.get("learned_pv_active"),
+                "learned_pv_source":current_model_meta.get("learned_pv_source")},
             "health":{"status":"Plant inputs ready" if plant_inputs_ready else "Plant input gate blocked","detail":plant_detail,
                 "freshness":("SOC qualified by native gateway liveness" if p.ready and p.soc_source=='plant_liveness_proxy' else
                              "SOC qualified by battery-power proxy" if p.ready and p.soc_source=='battery_power_proxy' else

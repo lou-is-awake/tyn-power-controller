@@ -1,4 +1,4 @@
-# Commissioning, operation handover, and rollback — Version 1.07
+# Commissioning, operation handover, and rollback — Version 1.08
 
 This runbook describes a human-approved ownership transfer. Installing or starting the App does not authorize control. Do not operate two writers in parallel.
 
@@ -39,7 +39,7 @@ If the owner has not confirmed the transfer, remain observe-only and disarmed.
 
 ## Removal
 
-Version 1.07 has no TYN MQTT publisher and performs no broker cleanup. Historical Version 1.00 source review found one retained power discovery topic, `homeassistant/sensor/tyn_ev_power/config`, and non-retained `tyn/ev/state` power messages; it did not find a TYN EV energy discovery topic. If an older install enabled that publisher, first inspect whether anything consumes its TYN power entity and move that consumer to its independent native meter. Only then, as a separate operator-approved migration, clear that exact retained TYN power discovery and verify its removal. Do not delete a pre-existing HA Energy Integration entity, its statistic identity, Recorder history, or the independently owned native EV meter/session/notification automation. Do not clear any broker topic on the assumption that Version 1.07 will do it automatically.
+Version 1.08 has no TYN MQTT publisher and performs no broker cleanup. Historical Version 1.00 source review found one retained power discovery topic, `homeassistant/sensor/tyn_ev_power/config`, and non-retained `tyn/ev/state` power messages; it did not find a TYN EV energy discovery topic. If an older install enabled that publisher, first inspect whether anything consumes its TYN power entity and move that consumer to its independent native meter. Only then, as a separate operator-approved migration, clear that exact retained TYN power discovery and verify its removal. Do not delete a pre-existing HA Energy Integration entity, its statistic identity, Recorder history, or the independently owned native EV meter/session/notification automation. Do not clear any broker topic on the assumption that Version 1.08 will do it automatically.
 
 App policy and learned state live under TYN’s `/data` directory. Back up before removal. Remove only TYN-owned data through the supported Supervisor administrator workflow. Do not remove other apps’ data.
 

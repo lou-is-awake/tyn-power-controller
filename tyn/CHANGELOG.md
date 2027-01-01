@@ -1,5 +1,13 @@
 # Changelog
 
+## Version 1.08 — input recovery and persistent health warnings
+
+- Restore native input subscriptions automatically after transient Core/transport failures, with bounded retries and fresh state reconciliation. Preserve durable operator intent and existing SAFE/authority protections.
+- Report a confirmed stalled input stream independently of the native event loop; repeat unresolved health warnings at a rate-limited interval and report recovery. Keep older warning table schema compatible.
+- Reconstruct qualified adaptive PV bins from original HA Recorder evidence following input recovery; preserve valid prior state, reject genuine source mismatches and show current model diagnostics separately from cached forecast history.
+- Compute the daily seven-local-day load profile from aligned HA Recorder power means for total load, AC and configured native EV. Retain prior dated complete profiles when coverage is invalid. Both historical reads run off the dispatcher/heartbeat path.
+- Keep current Vo/Va decision rules, manual ARM, full DISARM release and existing retained diagnostics unchanged.
+
 ## Version 1.07 — bounded diagnostics and database write reduction
 
 - Retain process-local, timestamped heartbeat diagnostic history for 72 hours; no additional persistent recorder. Preserve heartbeat cadence, checks and SAFE behavior.

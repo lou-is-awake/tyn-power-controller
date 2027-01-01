@@ -190,6 +190,34 @@ class HAAppTests(unittest.TestCase):
                 self.assertEqual(Forecast(app.source.inputs,app.source.settings)._shade_factor(t),1.)
             finally:app.stop()
 
+    def test_cold_start_missing_zone_recovers_on_fresh_connection(self):
+        import time,threading
+        t=time.time();opts,native,_=fixture_options(False)
+        opts['legacy_bindings']='{}'
+        states=backend_states(t,native);zone=states.pop('zone.home')
+        http=FakeSupervisorHTTP(states)
+        with tempfile.TemporaryDirectory() as td:
+            app=build_runtime(opts,path=os.path.join(td,'state.sqlite3'),token='test-token',
+                              http=http,ws=FakeWS,history_enabled=True)
+            try:
+                self.assertIsNone(app.source.inputs.latitude_deg)
+                self.assertEqual(app.d.get('site_geometry_source'),'unavailable')
+                states['zone.home']=zone
+                called=threading.Event()
+                app.peer.recorder_history=lambda *args:(called.set() or {})
+                for role,entity in native.items():
+                    if role=='voltage':app.peer.voltage=states[entity]
+                    elif role=='grid_power':app.peer.grid_power=states[entity]
+                    else:app.peer.states[eid(role)]=states[entity]
+                app.connect(reconcile_safe=False)
+                self.assertTrue(app.online)
+                self.assertTrue(called.wait(2))
+                self.assertEqual((app.source.inputs.latitude_deg,app.source.inputs.longitude_deg),(-34.,151.))
+                self.assertEqual(app.d.get('site_geometry_source'),'zone.home')
+                self.assertEqual(sum(1 for method,path,_ in http.calls if method=='GET' and path=='/core/api/states/zone.home'),2)
+                self.assertEqual(app.ctrl.dev.log,[])
+            finally:app.stop()
+
     def test_legacy_pv_adaptive_state_reaches_production_forecast_path(self):
         import time
         from datetime import datetime,timezone

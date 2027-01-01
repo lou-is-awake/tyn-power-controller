@@ -1,4 +1,4 @@
-# Forecaster adaptation for your household — Version 1.07
+# Forecaster adaptation for your household — Version 1.08
 
 TYN is an **as-is, operator-configured reference implementation**, not plug-and-play energy software. It has no support commitment, promised updates, or compatibility guarantee. Functionality beyond an example installation is unvalidated. This guide explains how a technically capable user can study and adapt the forecast model for their own installation; it does not certify that adaptation as safe or accurate.
 
@@ -6,7 +6,7 @@ TYN’s product goal is to automate electricity buying and selling around househ
 
 ## Read the implementation first
 
-This guide describes the forecast model used by TYN Version 1.07. Review any differences against the exact source you run. Use these files as the source of truth:
+This guide describes the forecast model used by TYN Version 1.08. Review any differences against the exact source you run. Use these files as the source of truth:
 
 - [`forecaster.py`](forecaster.py): `ForecastSettings`, `ForecastInputs`, pure `Forecast`, PV and load composition, `tyn.forecast.v1` output.
 - [`migration.py`](migration.py): seven-day profile compilation, BOM weather assessment, evening AC intervals, EV session estimate, validated profile seed, PV learning qualification.
@@ -24,13 +24,13 @@ Before adapting, compare the source version you actually forked with these paths
 
 The intended base profile is 24 hourly means in kW, indexed by the configured local time. It represents household load with EV and AC overlays excluded, so those layers can be added once rather than counted twice.
 
-The native Recorder learner calls `Runtime.profile` and `migration.compile_base`. It uses hourly statistics named `home_ex_ev` and `ac`, both in kW, with a seven-day window ending at local midnight. For each hour it computes:
+The production Recorder profile learner requests the configured total-load, AC and optional EV power hourly means from Home Assistant Recorder in kW, using the seven local days ending at Sydney midnight. It derives `home_ex_ev` from measured total load minus measured EV power, bounded below by zero. If no EV pair is configured the full measured total load is retained; an unmetered EV cannot be separately identified. A configured but missing/invalid EV series rejects the incomplete read. `Runtime.profile` consumes the staged 24-hour result from the off-lock worker using the existing `migration.compile_base` calculation. For each hour it computes:
 
 ```text
 max(0, home_ex_ev_mean_kw - max(0, ac_mean_kw - 0.012))
 ```
 
-The 0.012 kW subtraction is a 12 W boundary adjustment present in the implementation. The live compiler requires aligned statistics for the full window and at least six samples per hour bucket. A fresh Home Assistant App state starts with 24 zero values and profile completeness 0; those zeros are an **untrained placeholder**, not a claim that the household uses no power.
+The 0.012 kW subtraction is a 12 W boundary adjustment present in the implementation. The live compiler requires aligned statistics for the full seven-local-day window (167, 168 or 169 elapsed UTC hours) and at least six samples per local hour bucket. A fresh Home Assistant App state starts with 24 zero values and profile completeness 0; those zeros are an **untrained placeholder**, not a claim that the household uses no power.
 
 Forecast metadata calls a profile qualified after at least seven complete days and while the profile timestamp is no more than eight days old. Learning-quality flags are separate from plant authority and safety gates.
 
@@ -68,7 +68,7 @@ EV plan power continues to use the existing charger-current, calibration-factor,
 
 Actual EV session power and energy come from the optional paired native EV meter: instantaneous charger/circuit power (W or kW) and cumulative energy (Wh or kWh). Session energy is a cumulative-meter delta; genuine zero and unavailable remain distinct, and a reset or gap is not converted into energy. The meter pair is optional in the schema for EV-free setups, but both readings are required for actual EV session reporting. If only power is natively exposed, an existing independently owned HA cumulative-energy meter may be used after its source, unit and cumulative semantics are verified; TYN does not estimate actual session energy. The native EV measurement path has no ongoing load-minus-AC session detector or duplicate TYN EV meter. A one-time legacy saved-session handover check may use the stored session baseline during migration; it is not the native meter source or a continuing detector fallback. The configured paired meter remains authoritative for live native measurements. The active measured session and committed forecast plan are combined by maximum, not added twice.
 
-Adapt charger current, measured voltage assumptions, conversion factor, battery energy-per-SOC, start/target SOC, duration, and schedule to the actual charger/vehicle and measurement boundary. Do not treat the EV plan as a charger command. Version 1.07 has no TYN EV power sensor publisher.
+Adapt charger current, measured voltage assumptions, conversion factor, battery energy-per-SOC, start/target SOC, duration, and schedule to the actual charger/vehicle and measurement boundary. Do not treat the EV plan as a charger command. Version 1.08 has no TYN EV power sensor publisher.
 
 ## PV forecast and correction layers
 
@@ -85,9 +85,9 @@ raw Solcast `estimate` forecast
 ```
 
 - A physical calibration factor is applied only when finite, greater than 0 and at most 1.5, and dated within 30 days; otherwise the neutral factor 1.0 is used.
-- The built-in shade horizon has azimuth points 255° through 345° and corresponding altitude values in `ForecastSettings`. Shade geometry uses `zone.home` latitude/longitude. If shading is enabled but coordinates are missing/invalid, the learner is not qualified. Those horizon points are inherited starting values, not a universal roof or tree-line survey.
+- The built-in shade horizon has azimuth points 255° through 345° and corresponding altitude values in `ForecastSettings`. Shade geometry uses `zone.home` latitude/longitude. If shading is enabled but coordinates are missing/invalid, the learner is not qualified. A cold start that misses `zone.home` rechecks it once during a fresh input connection, off the control path; previously validated geometry is retained on ordinary reconnects. If metadata remains unavailable, the raw forecast remains visible and shading is unqualified. Those horizon points are inherited starting values, not a universal roof or tree-line survey.
 - Fresh-install persisted local choices set shading and adaptive correction false, even though standalone `ForecastSettings` constructor defaults are true. Check the App’s persisted settings rather than assuming the pure-class defaults describe a fresh HA App.
-- Adaptive correction requires enabled/qualified state, matching Solcast issue vintage and shade setting, a same-local-day observation, valid generation freshness (420 seconds), and reduction within 0–70%. The learner consumes qualified five-minute PV/SOC evidence. The source tests cover three consecutive under-forecast points before initial correction, decay/reset cases, and stale-state rejection. It is not a generic cloud predictor.
+- Adaptive correction requires enabled/qualified state, matching Solcast issue vintage and shade setting, a same-local-day observation, valid generation freshness (420 seconds), and reduction within 0–70%. The learner consumes qualified five-minute PV/SOC evidence. The source tests cover three consecutive deficits before initial correction, decay cases, and stale-state rejection. Following an input reconnect or App start, a bounded read of up to two hours of settled HA Recorder states reconstructs eligible five-minute bins for the current local day, including original scalar Solcast forecast and issue timestamps, PV, SOC, and plant-state evidence. Unknown/unavailable series, an issue revision inside a bin, or potentially curtailed high SOC without sufficient evidence reject that bin. A revision between independently qualified bins does not erase the correction. No newer qualified live checkpoint is overwritten. A prior correction is not re-dated to manufacture freshness; valid matching issue and generation remain required. The ordinary live learner still aggregates its own mirrored native observations. The HA Recorder replay takes place off the control path and cannot issue physical commands. It is not a generic cloud predictor.
 - Cloud attenuation is used only when supplied as a valid upstream factor; the model does not derive it from guessed weather.
 
 Adapt site geometry, shade horizon and the calibration boundary only after comparing timestamp-aligned Solcast forecast with actual net AC PV. A valid model correction must not hide a stale/missing PV input or change the source’s NET_AC contract.
@@ -155,6 +155,6 @@ Version 1.05 regression evidence is synthetic and offline. `test_native_ev_meter
 
 No hardware, tariff, integration, or forecast accuracy qualification is claimed here.
 
-## Native EV measurement in Version 1.07
+## Native EV measurement in Version 1.08
 
 For actual EV measurement, bind `ev_power` to the normal upstream charger/circuit instantaneous power sensor and `ev_energy` to its companion cumulative-energy meter. Supply both together. If the source only exposes power, a verified cumulative kWh entity from an existing independent HA integration may serve as the companion binding; do not synthesize a TYN meter or silently estimate actual energy. With no pair, EV planning and its forecast load still work while actual EV session measurement remains unavailable. Valid unchanged power and true zero differ from unavailable input; resets and gaps remain visible. Whole-house measured load already includes EV and is decomposed once for learning. A live session and overlapping committed plan use the maximum contribution, not their sum.

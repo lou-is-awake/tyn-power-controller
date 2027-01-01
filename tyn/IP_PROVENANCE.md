@@ -1,4 +1,4 @@
-# IP, authorship, and provenance — Version 1.07
+# IP, authorship, and provenance — Version 1.08
 
 ## Product and recorded human direction
 
@@ -34,7 +34,7 @@ This release contains site-neutral source, generic examples and synthetic tests.
 
 The developer previously reported the exact Version 1.05 code in use on one
 installation. This historical report does not establish use or qualification
-of the Version 1.07 release. Release test evidence is synthetic and offline
+of the Version 1.08 release. Release test evidence is synthetic and offline
 and does not qualify general hardware operation.
 
 Use observe-only first, validate entity freshness and device readbacks, back up
