@@ -1,5 +1,9 @@
 # Changelog
 
+## Version 1.03 — held SOC liveness
+
+- Use an explicitly configured native gateway communication metric as alternative evidence for a valid held SOC; retain direct SOC and the existing 120-second lease. No new polling or control logic. Existing installs without the optional binding retain the battery-power proxy.
+
 ## Version 1.02 — persisted-settings compatibility hotfix
 
 - Ignore only the two retired EV detector keys when loading saved Version 1.00 forecast settings. Preserve revision, calibration, policy, and all other settings and history.

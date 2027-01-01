@@ -56,7 +56,7 @@ class FakeWS:
 def fixture_options(control=False):
     native={}
     for key in NATIVE:
-        if key in {'ev_power','ev_energy'}:continue
+        if key in {'ev_power','ev_energy','soc_liveness'}:continue
         domain='weather' if key in {'bom','fallback'} else ('switch' if key=='remote' else 'select' if key=='field' else 'number' if key=='backup' else 'sensor')
         native[key]=f'{domain}.example_{key}'
     c={k:f'{"select" if k=="mode" else "number"}.example_{k}' for k in ('mode','export','pcs','charge','discharge','backup')}

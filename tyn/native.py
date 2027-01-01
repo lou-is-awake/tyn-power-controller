@@ -5,8 +5,8 @@ from transport import Supervisor
 import json,signal,threading
 import sqlite3
 
-NATIVE=(set(ROLES+READ+EXTRA)-{'energy'})|{'voltage','grid_power','ev_power','ev_energy'}
-OPTIONAL_NATIVE={'fallback','dew','humidity','room','battery_power','grid_power','ev_power','ev_energy'}
+NATIVE=(set(ROLES+READ+EXTRA)-{'energy'})|{'voltage','grid_power','ev_power','ev_energy','soc_liveness'}
+OPTIONAL_NATIVE={'fallback','dew','humidity','room','battery_power','grid_power','ev_power','ev_energy','soc_liveness'}
 REQUIRED_NATIVE=NATIVE-OPTIONAL_NATIVE
 DOMAINS={'bom':'weather','fallback':'weather','backup':'number','remote':'switch','field':'select'}
 def mapping(ids):
@@ -33,7 +33,7 @@ class Ingest(Peer):
         self.ev_energy={}
         self.ev_configured={'ev_power','ev_energy'}<=set(ids)
         self.ev_power_current_available=False
-        super().__init__(t,{eid(k):{} for k in ROLES+READ+EXTRA+['ev_power','ev_energy']})
+        super().__init__(t,{eid(k):{} for k in ROLES+READ+EXTRA+['ev_power','ev_energy','soc_liveness']})
     def attach(self,db):
         self.db=db
         db.execute('CREATE TABLE IF NOT EXISTS telemetry(t REAL PRIMARY KEY,home REAL,ac REAL,pv REAL,soc REAL,ev REAL)')
@@ -531,13 +531,13 @@ def synthetic_snapshot(app, slot):
                                amber_intervals=prices),
         measurements=dict(soc=p.soc,load_ac_kw=.4,pv_dc_kw=2.0),slots=rows)
 
-def fixture(t,path=':memory:',dispatch=None,synthetic_history=False,ev_meter=False):
+def fixture(t,path=':memory:',dispatch=None,synthetic_history=False,ev_meter=False,soc_liveness=False):
     demo,policy,inputs,seed=example_inputs(t)
     ids={k:DOMAINS.get(k,'sensor')+'.example_'+k for k in NATIVE
-         if ev_meter or k not in {'ev_power','ev_energy'}}
+         if (ev_meter or k not in {'ev_power','ev_energy'}) and (soc_liveness or k!='soc_liveness')}
     states={v:dict(demo.states[eid(k)] if k in (ROLES+READ+EXTRA) else
-                   row(t,0 if k in ('grid_power','ev_power','ev_energy') else 230,
-                       {'grid_power':'W','ev_power':'kW','ev_energy':'kWh'}.get(k,'V')),
+                   row(t,100 if k=='soc_liveness' else 0 if k in ('grid_power','ev_power','ev_energy') else 230,
+                       {'grid_power':'W','ev_power':'kW','ev_energy':'kWh','soc_liveness':'ms'}.get(k,'V')),
                    entity_id=v) for k,v in ids.items()}
     endpoint=Endpoint(t,states)
     local_midnight=dt(t).replace(hour=0,minute=0,second=0,microsecond=0).timestamp()

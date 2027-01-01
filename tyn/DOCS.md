@@ -1,4 +1,4 @@
-# TYN Power Controller documentation — Version 1.02
+# TYN Power Controller documentation — Version 1.03
 
 This guide describes the TYN Power Controller Home Assistant Supervisor App. It starts manually in observe-only mode and disarmed. Control is a separate, human-approved ownership handover.
 

@@ -25,6 +25,7 @@
   "room": "sensor.replace_with_room",
   "running": "sensor.replace_with_running",
   "soc": "sensor.replace_with_soc",
+  "soc_liveness": "sensor.replace_with_gateway_modbus_read_latency",
   "third": "sensor.replace_with_third",
   "today": "sensor.replace_with_today",
   "tomorrow": "sensor.replace_with_tomorrow",

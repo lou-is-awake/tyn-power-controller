@@ -1,8 +1,8 @@
 {
   "project": "TYN Power Controller",
   "display_name": "TYN Power Controller",
-  "version": "1.0.2",
-  "candidate_status": "Version 1.02 persisted-settings compatibility hotfix",
+  "version": "1.0.3",
+  "candidate_status": "Version 1.03 held-SOC liveness correction",
   "source_basis": {
     "repository": "https://github.com/lou-is-awake/tyn-power-controller",
     "baseline_commit": "76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0"
@@ -31,5 +31,5 @@
     "focused_run": 116,
     "notification_routing_test": "Fake Supervisor verified notify.send_message entity target and explicitly configured notify service path with title/message only; unsupported target kinds and non-notify targets rejected."
   },
-  "display_version": "Version 1.02"
+  "display_version": "Version 1.03"
 }

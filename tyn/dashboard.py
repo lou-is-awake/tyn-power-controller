@@ -1724,7 +1724,8 @@ class NativeDashboardRuntime:
                 "learned_pv_active":meta.get("learned_pv_active"),
                 "learned_pv_source":meta.get("learned_pv_source")},
             "health":{"status":"Plant inputs ready" if plant_inputs_ready else "Plant input gate blocked","detail":plant_detail,
-                "freshness":("SOC qualified by battery-power proxy" if p.ready and p.soc_source=='battery_power_proxy' else
+                "freshness":("SOC qualified by native gateway liveness" if p.ready and p.soc_source=='plant_liveness_proxy' else
+                             "SOC qualified by battery-power proxy" if p.ready and p.soc_source=='battery_power_proxy' else
                              "SOC fresh from HA state" if p.ready else "SOC freshness gate blocked decision"),
                 "source_detail":"; ".join(f"{k}={v['status']}"+(f" ({v['age_seconds']:.0f}s)" if v['age_seconds'] is not None else "") for k,v in telemetry.items())},
             "telemetry":telemetry,

@@ -122,6 +122,19 @@ class Source:
         age=self.clock()-state_at
         if age<0:return None,age,'ha_state',None
         if age<120:return state_at,age,'ha_state',state_at+120.
+        # An explicitly bound, regularly reporting native gateway metric is
+        # the proof of communication, not a replacement measurement of SOC.
+        # If configured it takes precedence over the older battery-power proxy.
+        if 'soc_liveness' in self.ids:
+            metric=self.cache.get('soc_liveness')
+            try:
+                latency=value(metric,'ms')
+                report_at=stamp(metric.get('last_reported') or metric['last_updated'])
+                if latency<=0 or not 0<=self.clock()-report_at<120:
+                    raise ValueError('plant gateway liveness')
+            except (KeyError,TypeError,ValueError,OverflowError):
+                return None,age,'plant_liveness_proxy',None
+            return state_at,age,'plant_liveness_proxy',report_at+120.
         power=self.cache.get('battery_power')
         try:
             watts=value(power,'W')
@@ -256,8 +269,8 @@ class Source:
                     # Preserve the actual HA SOC timestamp and age in the UI;
                     # a separate fresh battery-power lease can qualify it.
                     item['qualification_age_seconds']=max(0.,now-ts)
-                    if fresh and source_kind=='battery_power_proxy':
-                        power=self.cache.get('battery_power',{})
+                    if fresh and source_kind in ('battery_power_proxy','plant_liveness_proxy'):
+                        power=self.cache.get('soc_liveness' if source_kind=='plant_liveness_proxy' else 'battery_power',{})
                         try:item['proxy_evidence_age_seconds']=max(0.,now-stamp(power.get('last_reported') or power['last_updated']))
                         except (KeyError,TypeError,ValueError):item['proxy_evidence_age_seconds']=None
                     item['lease_until']=iso(lease_until) if fresh else None

@@ -1,4 +1,4 @@
-# TYN Power Controller — Version 1.02
+# TYN Power Controller — Version 1.03
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 

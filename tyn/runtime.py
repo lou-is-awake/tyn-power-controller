@@ -153,7 +153,7 @@ class Runtime:
         # Optional native EV metering is read-only and remains independent of
         # the required plant/dispatch input set. Both bindings are optional as
         # a pair so existing installs keep their settings during upgrade.
-        for role in ('ev_power','ev_energy'):
+        for role in ('ev_power','ev_energy','soc_liveness'):
             if role in getattr(peer,'ids',{}):self.source.ids[role]=eid(role)
         self.local=Local(self.j.db,self.source,seed)
         self.local.recorder_owned=True
@@ -1013,7 +1013,7 @@ class Runtime:
             key=self.source.ids[k]
             prior=self.peer.states.get(key)
             prior_soc_status=(self.source.telemetry_status().get('soc',{})
-                              if k=='battery_power' and self.online else {})
+                              if k in ('battery_power','soc_liveness') and self.online else {})
             try:
                 if row and self.future_dated(row,t):
                     # A rejected future report invalidates that role's current
@@ -1030,7 +1030,7 @@ class Runtime:
             if row:self.rearm_invalid_roles.discard(k)
             self.peer.states[key]=row or {}
             if self.online:self.source.cache[k]=row or {}
-            if k=='battery_power':
+            if k in ('battery_power','soc_liveness'):
                 # Ordinary proxy refreshes are not safety events or planning
                 # inputs. Wake only when SOC proxy qualification is actually
                 # lost (safety) or restored (one fresh re-evaluation).

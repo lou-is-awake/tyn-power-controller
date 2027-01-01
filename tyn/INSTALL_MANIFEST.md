@@ -1,6 +1,6 @@
-# Install manifest — TYN Power Controller — Version 1.02
+# Install manifest — TYN Power Controller — Version 1.03
 
-Human-facing release: Version 1.02. Home Assistant manifest version: `1.0.2` (machine-readable semantic version).
+Human-facing release: Version 1.03. Home Assistant manifest version: `1.0.3` (machine-readable semantic version).
 
 - Repository root: `repository.yaml`; Supervisor App folder and slug: `tyn`.
 - Target architecture: amd64.
@@ -8,7 +8,7 @@ Human-facing release: Version 1.02. Home Assistant manifest version: `1.0.2` (ma
 - Home Assistant API: enabled. Supervisor API: disabled.
 - Ingress: enabled, internal port 8099. Host networking: disabled. No host port declared.
 - Defaults: `app_mode: observe_only`, `ownership_handover_verified: false`, all binding maps `{}`, profile seed `{}`, EV reporting false, legacy notifications retired false, health notifications enabled, notification service empty, notification target kind `entity`.
-- Native bindings: 22 required roles and eight optional roles (`fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, `ev_energy`). See `BINDINGS.md`.
+- Native bindings: 22 required roles and nine optional roles (`fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, `ev_energy`, `soc_liveness`). See `BINDINGS.md`.
 - Clean install: no legacy helpers required. Optional migration reads a complete validated 39-role snapshot once.
 - Persistent state: `/data/tyn.sqlite3` and other App-owned data under `/data`.
 - Entrypoint: `python -B app_entry.py`.

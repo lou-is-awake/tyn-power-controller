@@ -2,7 +2,7 @@
 
 ## Runtime input roles
 
-The generic `native_bindings.example.json` contains 22 required and eight optional input aliases: `ac`, `alarms`, `api`, `backup`, `battery_power`, `bom`, `buy`, `cycle_meter`, `dew`, `ems`, `ev_energy`, `ev_power`, `fallback`, `field`, `fit`, `grid`, `grid_power`, `humidity`, `load`, `poll`, `power_now`, `pv`, `remote`, `room`, `running`, `soc`, `third`, `today`, `tomorrow`, and `voltage`. They refer to existing upstream Home Assistant entities and forecast services. No concrete entity ID is included. Missing required or unknown options are rejected before any Supervisor request; optional roles may be omitted.
+The generic `native_bindings.example.json` contains 22 required and nine optional input aliases: `ac`, `alarms`, `api`, `backup`, `battery_power`, `bom`, `buy`, `cycle_meter`, `dew`, `ems`, `ev_energy`, `ev_power`, `fallback`, `field`, `fit`, `grid`, `grid_power`, `humidity`, `load`, `poll`, `power_now`, `pv`, `remote`, `room`, `running`, `soc`, `soc_liveness`, `third`, `today`, `tomorrow`, and `voltage`. They refer to existing upstream Home Assistant entities and forecast services. No concrete entity ID is included. Missing required or unknown options are rejected before any Supervisor request; optional roles may be omitted.
 
 No legacy helper entity is a required runtime binding. The `energy` value used internally by the simulator/runtime is app-owned state, not an input alias. Upstream integration entities such as backup reserve and source freshness remain read-only inputs.
 

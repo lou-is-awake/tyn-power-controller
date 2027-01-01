@@ -1,3 +1,7 @@
+# TYN Power Controller — Version 1.03
+
+Adds optional native gateway liveness qualification for a valid held SOC; unchanged battery power no longer causes an unnecessary expiry when the configured gateway communication metric is current. No change to VoVa economics or dispatch mode.
+
 # TYN Power Controller — Version 1.02
 
 Compatibility hotfix to Version 1.01 (Supervisor 1.0.2): loading saved Version 1.00 settings now ignores the two obsolete EV detector-only preferences, without discarding other settings or history.

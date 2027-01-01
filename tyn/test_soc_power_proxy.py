@@ -22,6 +22,37 @@ class SocPowerProxy(TestCase):
         app.connect(reconcile_safe=False)
         return endpoint,app,soc_row
 
+    def test_native_gateway_proxy_keeps_idle_full_soc_qualified_and_expires(self):
+        endpoint,app=fixture(BASE,dispatch=synthetic_dispatch_settings(),synthetic_history=True,soc_liveness=True)
+        self.addCleanup(lambda:None if app.closed else app.stop())
+        for role,age,state,unit in (('soc',1800,100,'%'),('battery_power',1800,0,'W'),
+                                   ('soc_liveness',4,120,'ms')):
+            key=app.peer.ids[role]
+            endpoint.states[key]=dict(row(BASE-age,state,unit),entity_id=key)
+        install_initial_states(endpoint,app)
+        app.connect(reconcile_safe=False)
+        plant=app.source.observe()
+        self.assertTrue(plant.ready)
+        self.assertEqual(plant.soc,1.0)
+        self.assertEqual(plant.observed,BASE-1800)
+        self.assertEqual(plant.soc_source,'plant_liveness_proxy')
+        self.assertEqual(plant.soc_lease_until,BASE+116)
+        wakes=[];checks=[]
+        original_wake=app.wake
+        app.wake=lambda manual:(wakes.append(manual),original_wake(manual))[1]
+        app.safety_heartbeat.request_check=lambda:checks.append(True)
+        app.step(BASE+5,[('soc_liveness',row(BASE+5,121,'ms'))])
+        self.assertEqual(wakes,[])
+        self.assertEqual(checks,[])
+        self.assertTrue(app.source.observe().ready)
+        app.step(BASE+6,[('soc_liveness',row(BASE+6,'unavailable','ms'))])
+        self.assertFalse(app.source.observe().ready)
+        self.assertEqual(len(checks),1)
+        app.step(BASE+7,[('soc_liveness',row(BASE+7,120,'ms'))])
+        self.assertTrue(app.source.observe().ready)
+        app.step(BASE+8,[('soc',row(BASE+8,'unavailable','%'))])
+        self.assertFalse(app.source.observe().ready)
+
     def test_direct_fresh_soc_needs_no_battery_power_proxy(self):
         _,app,soc_row=self.setup_app(soc_age=30,power_age=None)
         status=app.source.telemetry_status()['soc']

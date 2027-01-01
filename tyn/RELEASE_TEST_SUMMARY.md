@@ -1,3 +1,7 @@
+# Version 1.03 verification
+
+19 focused SOC proxy tests passed, including full, stationary SOC with a fresh native gateway metric, loss and recovery, invalid SOC, and no wake on a normal refresh. Prior verification retained below.
+
 # Version 1.02 verification
 
 Added a persisted Version 1.00 settings upgrade regression to the existing suite. The prior Version 1.01 verification is retained below.
