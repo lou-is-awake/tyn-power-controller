@@ -1,0 +1,27 @@
+TYN Power Controller — Version 1.00
+Project: Rain Pass Sky Green
+App slug: tyn
+
+Copyright (C) 2026-2027 Rain Pass Sky Green developer
+SPDX-License-Identifier: GPL-3.0-only
+
+TYN Power Controller is distributed under the GNU General Public License,
+version 3. See LICENSE.txt for the full licence. When distributing covered
+versions, comply with that licence, including the corresponding-source
+requirements. Private modifications need not be published. Commercial use
+is not prohibited by the licence.
+
+No support, maintenance, updates or compatibility commitments are made.
+This project is a site-specific reference implementation, not recommended
+as a plug-and-play controller. The GNU GPL's warranty and liability terms
+apply to the extent permitted by applicable law.
+
+The external runtime dependency websockets 16.0 is covered by its own
+BSD 3-Clause terms, reproduced in tyn/THIRD_PARTY_NOTICES.md (repository)
+or THIRD_PARTY_NOTICES.md (App). Home Assistant, Supervisor, upstream
+integrations and their services are independent components; they are not
+relicensed or endorsed by this project.
+
+AI tools assisted parts of implementation and documentation under human
+direction. See the IP provenance document. No claim is made that all lines
+are exclusively human-authored or independently copyrightable.

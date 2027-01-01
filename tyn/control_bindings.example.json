@@ -1,0 +1,8 @@
+{
+  "mode": "select.replace_with_mode",
+  "export": "number.replace_with_export",
+  "pcs": "number.replace_with_pcs",
+  "charge": "number.replace_with_charge",
+  "discharge": "number.replace_with_discharge",
+  "backup": "number.replace_with_backup"
+}

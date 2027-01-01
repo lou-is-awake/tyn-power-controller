@@ -1,0 +1,36 @@
+name: TYN Power Controller
+slug: tyn
+version: "1.0.0"
+description: Rain Pass Sky Green energy controller; guarded forecast and dispatch; observe-only until explicit ownership handover
+arch:
+  - amd64
+startup: application
+boot: manual
+init: false
+homeassistant_api: true
+hassio_api: false
+host_network: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:home-lightning-bolt
+panel_admin: true
+options:
+  app_mode: observe_only
+  ownership_handover_verified: false
+  native_bindings: "{}"
+  control_bindings: "{}"
+  legacy_bindings: "{}"
+  profile_seed: "{}"
+  ev_reporting_enabled: false
+  legacy_notifications_retired: false
+  notify_service: ""
+schema:
+  app_mode: list(observe_only|commissioning)
+  ownership_handover_verified: bool
+  native_bindings: str
+  control_bindings: str
+  legacy_bindings: str
+  profile_seed: str
+  ev_reporting_enabled: bool
+  legacy_notifications_retired: bool
+  notify_service: str

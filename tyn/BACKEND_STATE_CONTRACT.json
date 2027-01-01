@@ -1,0 +1,82 @@
+{
+  "schema_version": "tyn.dashboard-state.v1",
+  "owner": "TYN native dashboard API adapter",
+  "source": "GET ./api/state",
+  "refresh_semantics": {
+    "read_only": true,
+    "gateway_reads": 0,
+    "device_writes": 0,
+    "observe_only_has_readback": false,
+    "timestamps": "ISO-8601; local fields use the configured site timezone"
+  },
+  "market": {
+    "confirmed": "boolean; true only when a current coherent confirmed Amber pair is present",
+    "import_aud_kwh": "number or null; paired import price in AUD/kWh",
+    "export_aud_kwh": "number or null; paired FIT in AUD/kWh",
+    "interval": "ISO interval description or null"
+  },
+  "decision": {
+    "action": "engine Intent value from the most recently completed controller resolve, with an observe-only suffix only in observe-only mode",
+    "explanation": "engine explanation or a clear no-record message",
+    "current_for_market": "boolean; true only when the record's VA slot equals the current confirmed Amber slot",
+    "slot_start": "ISO timestamp or null",
+    "execution_stage": "explicitly links the separately reported executor stage without implying that a selected intent was applied"
+  },
+  "selected_intent": {
+    "source": "controller_record | read_only_preview | none",
+    "status": "selected | historical | preview_only | physical_only | unavailable",
+    "intent": "selected engine intent or null; it is not evidence of a device command",
+    "quantity_kwh": "number or null",
+    "quantities": "Q1-Q4 from the same selected record; unavailable values remain null",
+    "current_for_market": "boolean; selection and market interval relationship only",
+    "execution_relation": "selection is separate from executor profile and readback"
+  },
+  "vo": {
+    "stage": "complete, invalid, unavailable, or null",
+    "quantities": "Q1-Q4 values and published deadlines from the actual resolver record; unavailable values stay null"
+  },
+  "va": {
+    "action": "Intent value or unavailable",
+    "reason": "engine explanation or legacy record reason",
+    "reason_code": "stable engine reason code where present",
+    "quantity_kwh": "number or null",
+    "deadline": "ISO timestamp or null"
+  },
+  "execution": {
+    "stage": "observe_only | safe_pending | safe_verified | disarmed | armed_waiting | authorized_profile",
+    "profile": "expected profile from the executor authorization record or null",
+    "command_id": "integer or null",
+    "readback": "read-only status text; observe-only explicitly says no device readback exists",
+    "readback_at": "timestamp of cached executor read or null",
+    "matches_cached_readback": "boolean only when an authorized profile and sufficient cached fields are available"
+  },
+  "dispatch": {
+    "release_state": "Observe only | SAFE pending · device state unverified | SAFE verified · disarmed | Profile active · cached readback matches | Readback mismatch | Dirty | Disarmed · no SAFE claim",
+    "readback_snapshot": "cached executor observations only; no gateway call is made by GET /api/state"
+  },
+  "settings_draft": {
+    "revision": "persisted active settings revision",
+    "draft_token": "opaque per-adapter optimistic concurrency token; rotates after each draft mutation and each successful apply/restore",
+    "stale_request": "HTTP 409 draft_conflict with refresh_state=true; request is not applied"
+  },
+  "ev_plan_draft": {
+    "stage_token": "opaque current server stage generation from GET ./api/state; required for ev_plan_stage and ev_plan_cancel",
+    "successful_stage": "HTTP 200 ev_staged returns a new one-use draft_token tied to the exact staged fields; the browser stores this response token locally for that tab",
+    "commit": "ev_plan_commit requires the exact draft_token returned by that successful stage; it never substitutes the latest GET token or re-stages implicitly",
+    "conflict": "missing, expired, or superseded stage/draft token returns HTTP 409 draft_conflict and does not mutate the active plan; successful stage, commit, and cancel rotate the stage generation"
+  },
+  "action_api": {
+    "release_verified": "HTTP 200; completed=true, status=safe_verified, and fresh SAFE readback is included",
+    "release_unverified": "HTTP 503; accepted=false, completed=false, status=safe_pending, and cached fields are explicitly marked unverified",
+    "sim_step": "only available and callable with the isolated Fake gateway; production HA gateway is rejected before Runtime.step",
+    "draft_token_request": "settings_stage {key,value,draft_token}; settings_apply {draft_token}; settings_restore {draft_token}; backup_glide {enabled,blocks,draft_token}; sell_cutoff {soc,draft_token}; pv_model {shading,adaptive,draft_token}; ev_plan_stage {method,start_iso,start_soc,target_soc,duration_hours,stage_token}; ev_plan_commit {draft_token}; ev_plan_cancel {stage_token}"
+  },
+  "timing": {
+    "confirmed_pair": "source-captured timestamps; no fabricated receipt time",
+    "vo_precompute": "existing physical precompute timestamps and duration",
+    "va_resolve": "existing resolver start/completion and compute duration",
+    "advisory_published": "observe-only advisory timestamp, otherwise empty",
+    "execution_stage": "same state label as execution.stage"
+  },
+  "capabilities": "current server-reported action names; server revalidates every POST independently"
+}

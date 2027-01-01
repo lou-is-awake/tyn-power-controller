@@ -1,0 +1,21 @@
+{
+  "schema": "tyn.load-profile.v1",
+  "window_start": "<offset-bearing Sydney local midnight>",
+  "window_end": "<offset-bearing Sydney local midnight seven days later>",
+  "completed_at": "<actual Recorder automation completion timestamp>",
+  "hourly_mean_kw": [
+    "<replace with exactly 24 numeric hourly means in kW>"
+  ],
+  "evidence": {
+    "source": "recorder.get_statistics",
+    "hourly_records": 168,
+    "complete": true,
+    "aligned": true,
+    "trace_ref": "<actual complete automation trace reference>",
+    "statistic_ids": {
+      "home_ex_ev": "<actual home EV-excluded Recorder statistic ID>",
+      "ac": "<actual AC Recorder statistic ID>"
+    },
+    "formula": "max(0, home_ex_ev_mean_kw - max(0, ac_mean_kw - 0.012))"
+  }
+}

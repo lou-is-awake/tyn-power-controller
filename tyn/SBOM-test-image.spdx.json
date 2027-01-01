@@ -1,0 +1,19 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "TYN Power Controller 0.9.13-dev disposable offline test image direct-input SBOM",
+  "documentNamespace": "https://tyn.invalid/spdx/0.9.13-dev/direct-inputs",
+  "creationInfo": {"creators": ["Tool: manual inventory from pinned Dockerfile and requirements.txt"], "created": "2026-12-30T07:12:00Z"},
+  "packages": [
+    {"name": "TYN Power Controller Home Assistant App", "SPDXID": "SPDXRef-TYN Power Controller", "versionInfo": "0.9.13-dev", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "licenseConcluded": "LicenseRef-TYN Power Controller-Private-Proprietary", "licenseDeclared": "LicenseRef-TYN Power Controller-Private-Proprietary", "copyrightText": "NOASSERTION"},
+    {"name": "python:3.12-slim", "SPDXID": "SPDXRef-PythonBase", "versionInfo": "amd64 manifest sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd", "downloadLocation": "https://hub.docker.com/_/python", "filesAnalyzed": false, "licenseConcluded": "NOASSERTION", "licenseDeclared": "NOASSERTION", "copyrightText": "NOASSERTION"},
+    {"name": "websockets", "SPDXID": "SPDXRef-Websockets", "versionInfo": "16.0", "downloadLocation": "https://pypi.org/project/websockets/16.0/", "filesAnalyzed": false, "licenseConcluded": "BSD-3-Clause", "licenseDeclared": "BSD-3-Clause", "copyrightText": "NOASSERTION", "checksums": [{"algorithm": "SHA256", "checksumValue": "9b5aca38b67492ef518a8ab76851862488a478602229112c4b0d58d63a7a4d5c"}]}
+  ],
+  "relationships": [
+    {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-TYN Power Controller"},
+    {"spdxElementId": "SPDXRef-TYN Power Controller", "relationshipType": "DEPENDS_ON", "relatedSpdxElement": "SPDXRef-Websockets"},
+    {"spdxElementId": "SPDXRef-TYN Power Controller", "relationshipType": "BUILT_FROM", "relatedSpdxElement": "SPDXRef-PythonBase"}
+  ],
+  "comment": "Direct-input inventory only. The image was built successfully from the pinned base and exact websockets wheel, then removed from the disposable workspace. The inherited Python/Debian package inventory was not extracted; this is not a complete scanner-generated image SBOM."
+}

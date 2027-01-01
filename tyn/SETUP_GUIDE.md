@@ -1,0 +1,64 @@
+# Setup and first start — Version 1.00
+
+> **As-is, site-specific reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Tested only in the original installation; others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+
+## Before installation
+
+TYN is a Home Assistant Supervisor App for an operator who can identify upstream entities and verify their state, units, timestamps, and semantics. The package manifest targets amd64, requires Home Assistant API access, uses Supervisor ingress, and declares no host networking or host port.
+
+Use the Apps repository or local Apps route through which Supervisor can access the source. A private fork requires separate authorized repository authentication. TYN is not an official Store listing. Follow [Home Assistant Apps documentation](https://developers.home-assistant.io/docs/apps/) for the currently supported installation workflows.
+
+Before changing an existing installation, back up Home Assistant configuration and record current controller ownership. Do not install a second active writer.
+
+## Required upstream data
+
+Configure upstream integrations independently, then map their Home Assistant entities. The documented combination expects:
+
+- Sigenergy plant telemetry exposed in Home Assistant, including SOC, plant/grid state, alarms, EMS authority, load and PV roles.
+- Confirmed Amber import and feed-in price entities with coherent same-interval attributes.
+- Solcast forecast entities and the configured estimate field.
+- A BOM weather entity.
+
+These are entity-source expectations, not a bundled integration or general compatibility certification. `BINDINGS.md` lists each role, required domain, unit/value expectations, and whether it is optional. Optional fallback weather and environment roles may be omitted. Do not substitute guessed or similarly named entities.
+
+The App configuration schema includes nine options:
+
+| Option | Default | Purpose |
+|---|---|---|
+| `app_mode` | `observe_only` | `observe_only` or `commissioning` |
+| `ownership_handover_verified` | `false` | Explicit handover attestation |
+| `native_bindings` | `"{}"` | JSON string for native entity map |
+| `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
+| `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
+| `profile_seed` | `"{}"` | JSON string for optional validated profile import |
+| `ev_reporting_enabled` | `false` | Optional EV reporting; leave off initially |
+| `legacy_notifications_retired` | `false` | Notification migration guard |
+| `notify_service` | `""` | Optional HA notification service name |
+
+For initial startup, provide all 22 required native roles. Six optional roles are `fallback`, `dew`, `humidity`, `room`, `battery_power`, and `grid_power`. The last two are optional in the runtime map; `grid_power` is for charts only. Keep control and legacy maps `{}` for a clean, observe-only install. Do not enable EV reporting or notifications during first start.
+
+Examples in `native_bindings.example.json` use placeholders. Replace them with actual entity IDs after inspection. Do not commit real IDs or site-specific profile data.
+
+## Install and start in observe-only mode
+
+1. Confirm one controller owns writes. Back up HA and note current device settings/readbacks.
+2. In Home Assistant **Settings → Apps → App store → ⋮ → Repositories → Add**, enter the repository URL accessible to Supervisor, then find TYN Power Controller and install it stopped. For a private repository that Supervisor cannot authenticate to, place the `tyn/` directory in the supported local Apps directory using authorized administrator access, reload the store and install from Local Apps. Never place credentials in repository URLs.
+3. Set `app_mode` to `observe_only`, handover false, `control_bindings` `{}`, and `legacy_bindings` `{}` unless intentionally preserving a prior installation.
+4. Enter the complete required native binding JSON from the verified HA entities. Validate states, units, freshness, and forecast attributes in Developer Tools → States.
+5. Start manually. Check the App log and dashboard for healthy inputs and clear reasons for any blocked or incomplete state. Confirm no control service writes occur in observe-only mode.
+6. Leave the app disarmed. Resolve errors at their actual upstream source; do not bypass validation with guessed mappings.
+
+A fresh install seeds an empty/untrained learner and a zero-valued profile marked incomplete. It does not invent prior history. Profile learning requires seven complete days of qualified local load/AC observations before the profile is complete. A validated dated Recorder import is an optional migration path; see `PROFILE_SEED.example.json` and the profile section in `OPERATIONS.md`. No prior helper entities are required for a clean installation.
+
+## Installation scope
+
+The package declares amd64, Python 3.12 slim pinned in `Dockerfile`, Home Assistant API enabled, Supervisor API disabled, ingress enabled on internal port 8099, host networking disabled, manual boot, and no fixed host port. Persistent state is under the App’s `/data` directory, including `/data/tyn.sqlite3`. No RAM or storage sizing minimum is established in the release metadata; retain ordinary HA backups and monitor available storage.
+
+## Optional one-time dated Recorder profile import
+
+A clean install may leave `profile_seed` as `{}`; it learns forward from its own independently qualified observations. If upgrading an existing App whose previously verified 24-hour helper profile has no date/completeness metadata in App storage, an operator can supply one private `profile_seed` in **Configuration**. This is one small summary import; TYN does not request 168 history rows repeatedly or increase normal polling.
+
+The seed must contain exactly the schema shown in `PROFILE_SEED.example.json`: `schema` = `tyn.load-profile.v1`; `window_start` and `window_end` as offset-bearing ISO datetimes at local midnight exactly seven Sydney calendar days apart; `completed_at` as the actual Recorder automation completion timestamp; `hourly_mean_kw` as the exact 24 hourly base means in kW; and `evidence` with `source` = `recorder.get_statistics`, `hourly_records` = `168`, `complete` and `aligned` = `true`, the actual automation `trace_ref`, `statistic_ids` keyed as `home_ex_ev` and `ac`, and formula `max(0, home_ex_ev_mean_kw - max(0, ac_mean_kw - 0.012))`. The completion timestamp must not be future-dated or more than eight days old when first applied. The code validates the schema, seven-day boundaries, completion age, 24 finite 0–20 kW values, evidence fields, and one-time digest. It cannot independently prove an external Recorder trace, so the supplied `trace_ref` and statistic IDs must point to the actual complete automation run.
+
+Use the exact 24 helper means only when the existing Recorder automation trace proves a complete aligned seven-day window and the helper values equal that trace’s result. Convert stored W values to kW without rounding beyond the existing profile precision. Paste the object in `profile_seed`; leave all other migrated options alone. On first valid application, TYN atomically writes only `profile_kw`, `profile_window_end`, `profile_as_of`, and a digest/provenance receipt to its own `/data` state. Existing policy preferences, adaptive state, EV settings and current session fields are retained. Restart with the same field is idempotent; a different second seed or a seed replacing an already dated profile is rejected. After the receipt is confirmed in the App log/dashboard and the profile is marked complete, clear `profile_seed` back to `{}` in Configuration; the stored receipt and profile remain. Invalid, partial, misaligned, stale, future, or non-finite seeds do not silently fall back to a sample profile.
+
