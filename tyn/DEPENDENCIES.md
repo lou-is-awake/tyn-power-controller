@@ -1,4 +1,4 @@
-# Dependencies and build inputs — Version 1.00
+# Dependencies and build inputs — Version 1.01
 
 ## Packaged runtime
 
@@ -21,4 +21,4 @@ The repository’s documented test images for Home Assistant Core and Eclipse Mo
 
 ## Scope
 
-This inventory is based on the Version 1.00 source tree, unchanged dependency pins and manifest. It does not certify arbitrary hardware, integration versions, retailer plans, regions, or deployment environments. Recheck the source allowlist, dependency pins, assembled image SBOM, and notices when reconciling a later release.
+This inventory is based on the Version 1.01 source tree, unchanged dependency pins and manifest. It does not certify arbitrary hardware, integration versions, retailer plans, regions, or deployment environments. Recheck the source allowlist, dependency pins, assembled image SBOM, and notices when reconciling a later release.

@@ -1,7 +1,7 @@
 name: TYN Power Controller
 slug: tyn
-version: "1.0.0"
-description: TYN Power Controller automates household electricity buying and selling using configured load, EV and AC forecasts.
+version: "1.0.1"
+description: TYN Power Controller plans electricity buying and selling using configured load, EV and AC forecasts.
 arch:
   - amd64
 startup: application
@@ -23,7 +23,10 @@ options:
   profile_seed: "{}"
   ev_reporting_enabled: false
   legacy_notifications_retired: false
+  health_notifications_enabled: true
   notify_service: ""
+  # entity preserves the v1.00 notify.send_message entity target behavior.
+  notify_target_kind: entity
 schema:
   app_mode: list(observe_only|commissioning)
   ownership_handover_verified: bool
@@ -33,4 +36,6 @@ schema:
   profile_seed: str
   ev_reporting_enabled: bool
   legacy_notifications_retired: bool
+  health_notifications_enabled: bool
   notify_service: str
+  notify_target_kind: list(entity|service)

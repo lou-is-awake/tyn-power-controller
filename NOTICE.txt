@@ -1,8 +1,8 @@
-TYN Power Controller — Version 1.00
-Project: Rain Pass Sky Green
+TYN Power Controller — Version 1.01
+Project: TYN Power Controller
 App slug: tyn
 
-Copyright (C) 2026-2027 Rain Pass Sky Green developer
+Copyright (C) 2026-2027 TYN Power Controller contributors
 SPDX-License-Identifier: GPL-3.0-only
 
 TYN Power Controller is distributed under the GNU General Public License,
@@ -12,7 +12,7 @@ requirements. Private modifications need not be published. Commercial use
 is not prohibited by the licence.
 
 No support, maintenance, updates or compatibility commitments are made.
-This project is a site-specific reference implementation, not recommended
+This project is a operator-configured reference implementation, not recommended
 as a plug-and-play controller. The GNU GPL's warranty and liability terms
 apply to the extent permitted by applicable law.
 

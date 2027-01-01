@@ -1,5 +1,14 @@
 # Changelog
 
+## Version 1.01 — EV meter and health warning maintenance release
+
+- Replace duplicate load-minus-AC EV detection and internal EV energy integration with optional native EV power and cumulative energy bindings. Normalize W/kW and Wh/kWh, preserve valid zero/unchanged reports, expose unavailable/reset gaps, and retain EV planning and forecast behavior.
+- Decompose measured total load once; live EV and committed plan overlap by maximum contribution. Existing installations keep their settings and plan state; EV meter bindings remain optional.
+- Add deduplicated actionable health warning and recovery transitions from existing state, reusing configured notifications. No added control gate, HA entity, or long-term recorder retention. The external stopped-app monitor remains separate.
+- Preserve the v1.00 notification entity path by default, and add an explicit legacy notify-service target for installations where `notify.mobile_app_*` is a service rather than an entity. Both paths are constrained to one configured `notify` target.
+- Baseline: public GitHub commit `76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0`. Offline test outcomes are recorded in `RELEASE_TEST_SUMMARY.md`.
+
+
 ## Version 1.00 — prepared for acceptance
 
 - Exact effective EV live lease integration; 96 focused regressions passed.

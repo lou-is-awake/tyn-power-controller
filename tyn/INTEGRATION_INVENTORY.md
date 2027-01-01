@@ -1,14 +1,14 @@
-# Native integration inventory — 1.0.0-beta.3 development candidate
+# Native integration inventory — Version 1.01
 
 ## Runtime input roles
 
-The generic `native_bindings.example.json` contains 22 required and five optional input aliases: `ac`, `alarms`, `api`, `backup`, `battery_power`, `bom`, `buy`, `cycle_meter`, `dew`, `ems`, `fallback`, `field`, `fit`, `grid`, `humidity`, `load`, `poll`, `power_now`, `pv`, `remote`, `room`, `running`, `soc`, `third`, `today`, `tomorrow`, and `voltage`. They refer to existing upstream Home Assistant entities and forecast services. No concrete entity ID is included. Missing required or unknown options are rejected before any Supervisor request; optional roles may be omitted.
+The generic `native_bindings.example.json` contains 22 required and eight optional input aliases: `ac`, `alarms`, `api`, `backup`, `battery_power`, `bom`, `buy`, `cycle_meter`, `dew`, `ems`, `ev_energy`, `ev_power`, `fallback`, `field`, `fit`, `grid`, `grid_power`, `humidity`, `load`, `poll`, `power_now`, `pv`, `remote`, `room`, `running`, `soc`, `third`, `today`, `tomorrow`, and `voltage`. They refer to existing upstream Home Assistant entities and forecast services. No concrete entity ID is included. Missing required or unknown options are rejected before any Supervisor request; optional roles may be omitted.
 
 No legacy helper entity is a required runtime binding. The `energy` value used internally by the simulator/runtime is app-owned state, not an input alias. Upstream integration entities such as backup reserve and source freshness remain read-only inputs.
 
 ## Control boundary
 
-The separate control map has six keys: `mode`, `export`, `pcs`, `charge`, `discharge`, and `backup`. The backup control must match the configured backup readback entity. Device-control calls pass through the Supervisor API adapter. EV reporting and notifications can call only fixed Supervisor Core services (`mqtt.publish`, `notify.send_message`) and are opt-in. There is no direct inverter, broker, Modbus or host-network path. Dashboard ingress admits actual Supervisor peer traffic only (`172.30.32.2`); forwarded headers do not establish peer identity. The panel is admin-only.
+The separate control map has six keys: `mode`, `export`, `pcs`, `charge`, `discharge`, and `backup`. The backup control must match the configured backup readback entity. Device-control calls pass through the Supervisor API adapter. Version 1.01 has no MQTT publisher; configured notifications call only the selected Supervisor Core notify service or notify entity. There is no direct inverter, broker, Modbus or host-network path. Dashboard ingress admits the documented standard Home Assistant Supervisor ingress peer only; forwarded headers do not establish peer identity. The panel is admin-only.
 
 ## Migration and lifecycle
 
@@ -16,16 +16,17 @@ First startup requires native upstream inputs only. `legacy_bindings` is `{}` by
 
 The default composition has no write gateway. Commissioning requires a separately attested ownership handover, verifies SAFE on startup, and remains disarmed until an explicit authenticated operator action. See `COMMISSIONING_RUNBOOK.md`.
 
-## EV output and notification adapter
+## EV input and notification adapter
 
-`native.Ingest.publish_ev` publishes an app-owned power sensor over Supervisor `mqtt.publish`, never by connecting to the broker. Activity uses the established load-minus-AC 5.5 kW / 60 second detector. Reported power uses migrated charger current × calibration factor × voltage, with the existing 240 V fallback when voltage is unavailable or outside its accepted freshness/range. The feed ceases publishing when its required source roles are stale and expires after 35 seconds. There is no dedicated EV power meter among required roles, so validation against an actual charger/meter is a commissioning blocker.
-
-The existing HA Integration sensor is intended to stay in place, including its entity/statistic identity. Its source is changed privately to the new actual-power sensor only after isolated restore testing. That exact HA entity-registry/statistics behavior has not been verified here.
-
-Notifications send only start, stop and overrun events to one explicitly configured `notify.*` service after `legacy_notifications_retired` is true. They are disabled by default and deduplicated durably with at-most-once semantics.
+Live EV measurement optionally consumes a paired native HA power and cumulative energy source. Power is normalized from W/kW and energy from Wh/kWh. TYN does not derive a second EV session detector from load minus AC or integrate a duplicate internal meter. An unavailable meter is explicitly unavailable; a reset produces a gap. EV plans and forecast contributions remain available without a meter. The existing external HA EV meter/session/notification owner remains independent; configure only its existing inputs and notification ownership.
 
 ## Elevated load and retained legacy publications
 
-The five-minute detector is internal to the app and adds its forecast interval to the existing load model. It does not publish the old event helper or any duplicate forecast/battery-guard MQTT topics. The six audited old topics remain owned by their existing producers until the separately approved legacy cutover; exact consumer roles and retirement conditions are in `LEGACY_PARITY_AUDIT.md`.
+Elevated-load detection remains internal and does not publish old event helpers or duplicate forecast/battery-guard topics. Existing external producers remain independently owned.
 
 The public HA Core/Mosquitto images were pulled by immutable amd64 digest, but a Core MQTT config-flow was not completed in this offline run. MQTT discovery, expiry observed by Core, and entity-registry/statistic continuity remain open gates.
+
+
+## Health warnings
+
+Health transitions are derived from existing runtime state, stored in a bounded internal table, deduplicated, and cleared on recovery. They reuse the configured notification service; no additional entities or control gates are added. The external app-running monitor remains separate. Long-term diagnostic history retention is not part of this maintenance release.

@@ -52,7 +52,7 @@ class InputQuality(TestCase):
         # A stale SOC blocks live decision eligibility, but a valid held state
         # remains in Recorder-equivalent history for offline model aggregates.
         q=app.j.db.execute('SELECT home,ac,pv,soc,ev FROM telemetry_quality WHERE t=?',(BASE,)).fetchone()
-        self.assertEqual(q,(1,1,1,1,1))
+        self.assertEqual(q,(1,1,1,1,0))
         self.assertNotIn('sample',app.errors)
 
     def test_stale_valid_pv_and_soc_remain_in_model_history_but_not_dispatch(self):

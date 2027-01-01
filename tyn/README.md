@@ -1,8 +1,8 @@
-# TYN Power Controller — Version 1.00
+# TYN Power Controller — Version 1.01
 
-> **As-is, site-specific reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Tested only in the original installation; others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
-TYN plans electricity buying and selling around the owner’s household
+TYN plans electricity buying and selling around operator-configured load
 priorities. It learns a basic load profile and accepts owner-configured EV and
 air-conditioning plans so price optimization can account for intended use,
 rather than forcing lifestyle changes to fit a generic schedule.
@@ -31,12 +31,8 @@ See [operations](OPERATIONS.md), [all documentation](DOCS.md), and
 
 ## Support and compatibility
 
-The documented known site uses Sigenergy data via `sigenergy2mqtt`, Amber
-Express, and Solcast. Entity roles and expected units/states are in
-`BINDINGS.md`. The examples assume AUD/kWh; the dated profile seed schema uses
-Australia/Sydney day boundaries. No broad hardware, retailer, tariff-region,
-or integration-version qualification is claimed.
+TYN reads operator-configured plant, tariff, weather and forecast inputs. See the generic entity contract in [BINDINGS.md](BINDINGS.md).
 
-The original installation has been observed operating with confirmed Vo/Va decisions and executor readbacks. This does not establish qualification for any other installation.
+No production or hardware operation is claimed for this candidate.
 
 No support, maintenance or updates are promised. Read [FORECASTER_ADAPTATION.md](FORECASTER_ADAPTATION.md) before changing household assumptions. GNU GPL version 3 (GPL-3.0-only); see [LICENSE.txt](LICENSE.txt) and [NOTICE.txt](NOTICE.txt). See [IP_PROVENANCE.md](IP_PROVENANCE.md), [DEPENDENCIES.md](DEPENDENCIES.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

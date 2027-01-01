@@ -1,6 +1,6 @@
-# TYN Power Controller — Version 1.00
+# TYN Power Controller — Version 1.01
 
-> **As-is, site-specific reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Earlier candidates were observed on the original installation; this Version 1.00 package has targeted offline acceptance evidence and is not yet commissioned. Others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. This Version 1.01 package is an offline source candidate and is not commissioned. Others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
 TYN automates electricity buying and selling around household priorities the
 owner configures. It uses the home’s basic load profile and lets the owner
@@ -32,17 +32,12 @@ inverter, tariff, or retailer optimizer.
 
 ## Known setup and compatibility
 
-The documented installation is the original developer’s Home Assistant setup using Sigenergy
-plant data exposed through `sigenergy2mqtt`, Amber Express prices, and Solcast
-forecasts. The package expects the entity semantics described in
-[`tyn/BINDINGS.md`](tyn/BINDINGS.md), including confirmed, aligned import and
-feed-in price legs. Its binding examples use AUD/kWh; its dated profile import
-schema uses Australia/Sydney local-day boundaries.
+TYN consumes operator-configured plant, tariff, weather, and forecast inputs. The package expects the generic entity semantics described in [`tyn/BINDINGS.md`](tyn/BINDINGS.md), including confirmed, aligned import and feed-in price legs. Binding examples are placeholders; configure the local units and time zone in the operator-owned installation.
 
 This describes the known configuration shape, not a hardware or regional
 support matrix. Exact inverter model and firmware, electrical topology,
 retailer plan, tariff region, HA/Supervisor version and upstream integration
-versions are not certified here. The original installation has been observed operating with confirmed Vo/Va decisions and executor readbacks. This is site-specific evidence, not certification for another site.
+versions are not certified here. No production or hardware operation is claimed for this candidate.
 
 The release manifest targets amd64 Home Assistant Supervisor Apps, HA API
 access and Supervisor ingress. It declares no host networking or host port.
@@ -67,11 +62,10 @@ different hardware or in another region. Always verify actual entity semantics,
 device readbacks, protection settings and a restorable backup. Keep the
 existing controller as sole writer until a deliberate handover is complete.
 
-No support, maintenance or future updates are promised. For self-directed household tuning see [Forecaster adaptation](tyn/FORECASTER_ADAPTATION.md).
+No support, maintenance or future updates are promised. For tuning see [Forecaster adaptation](tyn/FORECASTER_ADAPTATION.md).
 
 ## Project, license and provenance
 
-Project name: Rain Pass Sky Green. Product: TYN Power Controller. Internal App
-slug: `tyn`.
+Product: TYN Power Controller. Internal App slug: `tyn`.
 
 Licensed under GNU GPL version 3 (GPL-3.0-only). Distributed derivatives must comply with the applicable corresponding-source obligations; private forks need not be published. Commercial use is permitted. See [LICENSE.txt](LICENSE.txt) and [NOTICE.txt](NOTICE.txt). See [IP provenance](tyn/IP_PROVENANCE.md) and [third-party notices](tyn/THIRD_PARTY_NOTICES.md).

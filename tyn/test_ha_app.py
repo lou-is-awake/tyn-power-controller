@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from ha_app import build_runtime, parse_options
 from dashboard import NativeDashboardRuntime
 from native import NATIVE
+from transport import Supervisor
 from runtime import example_inputs, eid, row, stamp, iso
 from runtime_types import MODES
 
@@ -22,6 +23,8 @@ class FakeSupervisorHTTP:
         elif method=='POST' and path.startswith('/core/api/services/mqtt/publish'):
             self.reply=[]; self.calls[-1]=(method,path,json.loads(body))
         elif method=='POST' and path.startswith('/core/api/services/notify/send_message'):
+            self.reply=[]; self.calls[-1]=(method,path,json.loads(body))
+        elif method=='POST' and path.startswith('/core/api/services/notify/'):
             self.reply=[]; self.calls[-1]=(method,path,json.loads(body))
         elif method=='POST' and path.startswith('/core/api/services/'):
             data=json.loads(body); eid=data['entity_id']
@@ -53,6 +56,7 @@ class FakeWS:
 def fixture_options(control=False):
     native={}
     for key in NATIVE:
+        if key in {'ev_power','ev_energy'}:continue
         domain='weather' if key in {'bom','fallback'} else ('switch' if key=='remote' else 'select' if key=='field' else 'number' if key=='backup' else 'sensor')
         native[key]=f'{domain}.example_{key}'
     c={k:f'{"select" if k=="mode" else "number"}.example_{k}' for k in ('mode','export','pcs','charge','discharge','backup')}
@@ -66,7 +70,8 @@ def fixture_options(control=False):
             'native_bindings':json.dumps(native),
             'control_bindings':json.dumps(c if control else {}),
             'legacy_bindings':json.dumps(legacy),
-            'ev_reporting_enabled':False,'legacy_notifications_retired':False,'notify_service':''}, native, c
+            'ev_reporting_enabled':False,'legacy_notifications_retired':False,
+            'health_notifications_enabled':True,'notify_service':''}, native, c
 
 def backend_states(t,native,c=None):
     demo,_,_,_=example_inputs(t); states={}
@@ -642,44 +647,6 @@ class HAAppTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'both optional manual AC aliases together'):
             parse_options(opts)
 
-    def test_active_ev_session_can_close_with_fresh_load_when_ac_is_stale(self):
-        from migration import Session
-        t=stamp('2026-12-29T12:00:00+11:00');opts,native,_=fixture_options(False)
-        opts['legacy_bindings']='{}'
-        app=build_runtime(opts,path=':memory:',token='test-token',
-            http=FakeSupervisorHTTP(backend_states(t,native)),ws=FakeWS)
-        try:
-            app.peer.t=t
-            app.source.cache['load']={'state':'5000','last_updated':iso(t),'last_reported':iso(t),
-                'attributes':{'unit_of_measurement':'W'}}
-            app.source.cache['ac']={'state':'2.0','last_updated':iso(t-400),'last_reported':iso(t-400),
-                'attributes':{'unit_of_measurement':'kW'}}
-            session=Session(active=True,pending=t-60,start=t-600,baseline=0.,last=t-60)
-            app.source.sample_session(session,2.0,230.0,False,1.0)
-            self.assertFalse(session.active)
-            self.assertFalse(app.source.inputs.ev_active)
-            self.assertEqual(app.source.inputs.ev_detected_kw,0.0)
-        finally:app.stop()
-
-    def test_stale_ac_cannot_start_a_new_ev_session(self):
-        from migration import Session
-        t=stamp('2026-12-29T12:00:00+11:00');opts,native,_=fixture_options(False)
-        opts['legacy_bindings']='{}'
-        app=build_runtime(opts,path=':memory:',token='test-token',
-            http=FakeSupervisorHTTP(backend_states(t,native)),ws=FakeWS)
-        try:
-            app.peer.t=t
-            app.source.cache['load']={'state':'8000','last_updated':iso(t),'last_reported':iso(t),
-                'attributes':{'unit_of_measurement':'W'}}
-            app.source.cache['ac']={'state':'0.0','last_updated':iso(t-400),'last_reported':iso(t-400),
-                'attributes':{'unit_of_measurement':'kW'}}
-            session=Session()
-            app.source.sample_session(session,0.0,230.0,False,None)
-            self.assertFalse(session.active)
-            self.assertIsNone(session.pending)
-            self.assertFalse(app.source.inputs.ev_active)
-        finally:app.stop()
-
     def test_clean_fresh_start_persists_internal_defaults_without_legacy_entities(self):
         t=stamp('2026-12-29T12:00:00+11:00'); opts,native,_=fixture_options(False)
         opts['legacy_bindings']='{}'
@@ -742,38 +709,6 @@ class HAAppTests(unittest.TestCase):
         with self.assertRaises((ValueError,json.JSONDecodeError)):
             build_runtime(opts,path=':memory:',token='test-token',http=FakeSupervisorHTTP(states),ws=FakeWS)
 
-    def test_actual_runtime_ev_report_and_notification_are_allowlisted_and_deduplicated(self):
-        t=stamp('2026-12-29T12:00:00+11:00'); opts,native,c=fixture_options(True)
-        opts.update(ev_reporting_enabled=True,legacy_notifications_retired=True,
-                    notify_service='notify.example_target')
-        http=FakeSupervisorHTTP(backend_states(t,native,c))
-        app=build_runtime(opts,path=':memory:',token='test-token',http=http,ws=FakeWS)
-        try:
-            state=backend_states(t,native,c)
-            state[native['load']]=dict(row(t,6800,'W'),entity_id=native['load'])
-            state[native['ac']]=dict(row(t,.4,'kW'),entity_id=native['ac'])
-            for key,entity in native.items():app.peer.states[eid(key)]=state[entity]
-            app.peer.t=t
-            app.source.inputs=__import__('dataclasses').replace(app.source.inputs,
-                load_profile_kw=(.4,)*24,load_profile_complete_days=7)
-            app.local.l['charger_a']=26.895
-            app.local.l['factor']=.97
-            app.peer.voltage=state[native['voltage']]
-            app.connect()
-            posts=[x for x in http.calls if x[0]=='POST' and '/mqtt/publish' in x[1]]
-            self.assertEqual(len(posts),2)
-            self.assertIn('homeassistant/sensor/tyn_ev_power/config',posts[0][2]['topic'])
-            self.assertIn('tyn/ev/state',posts[-1][2]['topic'])
-            self.assertEqual(json.loads(posts[-1][2]['payload'])['power_kw'],0.0)
-            event={'kind':'start','at':t,'start':t,'kwh':0.,'elapsed':0.}
-            app.d['events']=[event]
-            app.wake({})
-            app.wake({})
-            notices=[x for x in http.calls if x[0]=='POST' and '/notify/send_message' in x[1]]
-            self.assertEqual(len(notices),1)
-            self.assertEqual(notices[0][2]['entity_id'],'notify.example_target')
-        finally:app.stop()
-
     def test_no_notification_dispatch_while_legacy_owner_remains_active(self):
         t=stamp('2026-12-29T12:00:00+11:00'); opts,native,c=fixture_options(True)
         opts.update(ev_reporting_enabled=False,legacy_notifications_retired=False,notify_service='')
@@ -800,140 +735,83 @@ class HAAppTests(unittest.TestCase):
                 self.assertFalse(any('/notify/send_message' in x[1] for x in second_http.calls))
             finally:second.stop()
 
-    def test_ev_mqtt_report_restarts_without_kwh_entity_or_counter_reset(self):
-        t=stamp('2026-12-29T12:00:00+11:00'); opts,native,_=fixture_options(True)
-        opts.update(ev_reporting_enabled=True,legacy_notifications_retired=False,notify_service='')
-        with tempfile.TemporaryDirectory() as td:
-            path=os.path.join(td,'state.sqlite3')
-            first_http=FakeSupervisorHTTP(backend_states(t,native))
-            first=build_runtime(opts,path=path,token='test-token',http=first_http,ws=FakeWS)
-            try:
-                state=backend_states(t,native)
-                for key,entity in native.items():first.peer.states[eid(key)]=state[entity]
-                first.peer.t=t
-                first.source.inputs=__import__('dataclasses').replace(first.source.inputs,
-                    load_profile_kw=(.4,)*24,load_profile_complete_days=7)
-                first.peer.voltage=dict(row(t,230,'V'),entity_id=native['voltage'])
-                first.connect()
-                first_posts=[x for x in first_http.calls if x[0]=='POST' and '/mqtt/publish' in x[1]]
-                self.assertEqual(len(first_posts),2)
-                config=json.loads(first_posts[0][2]['payload'])
-                self.assertEqual(config['expire_after'],35)
-                self.assertEqual(config['unique_id'],'tyn_ev_actual_power')
-                self.assertEqual(json.loads(first_posts[-1][2]['payload'])['power_kw'],0.0)
-                self.assertFalse(first.ctrl.armed)
-            finally:first.stop()
-            restart_opts=dict(opts,legacy_bindings='{}')
-            second_http=FakeSupervisorHTTP(backend_states(t+15,native))
-            second=build_runtime(restart_opts,path=path,token='test-token',http=second_http,ws=FakeWS)
-            try:
-                state=backend_states(t+15,native)
-                for key,entity in native.items():second.peer.states[eid(key)]=state[entity]
-                second.peer.t=t+15
-                second.source.inputs=__import__('dataclasses').replace(second.source.inputs,
-                    load_profile_kw=(.4,)*24,load_profile_complete_days=7)
-                second.peer.voltage=dict(row(t+15,230,'V'),entity_id=native['voltage'])
-                second.connect()
-                posts=[x for x in second_http.calls if x[0]=='POST' and '/mqtt/publish' in x[1]]
-                self.assertEqual(len(posts),2)
-                self.assertEqual(json.loads(posts[0][2]['payload'])['unique_id'],config['unique_id'])
-                self.assertEqual(json.loads(posts[-1][2]['payload'])['power_kw'],0.0)
-                # TYN Power Controller publishes power only; it does not replace, reset or
-                # publish an Integration kWh entity or call a counter service.
-                self.assertFalse(any('energy' in x[2].get('topic','') for x in posts))
-                self.assertFalse(any('/services/' in x[1] and '/mqtt/publish' not in x[1]
-                                     for x in second_http.calls))
-                self.assertFalse(second.ctrl.armed)
-            finally:second.stop()
 
-    def test_actual_ev_power_10_minutes_is_1kwh_and_stale_feed_expires(self):
+    def test_ev_meter_bindings_are_optional_but_require_a_pair(self):
+        opts,native,_=fixture_options(False)
+        self.assertNotIn('ev_power',native)
+        self.assertNotIn('ev_energy',native)
+        native.update(ev_power='sensor.example_ev_power',ev_energy='sensor.example_ev_energy')
+        opts['native_bindings']=json.dumps(native)
+        parsed=parse_options(opts)
+        self.assertIn('ev_power',parsed[0]);self.assertIn('ev_energy',parsed[0])
+        native.pop('ev_energy');opts['native_bindings']=json.dumps(native)
+        with self.assertRaisesRegex(ValueError,'must be configured together'):
+            parse_options(opts)
+
+    def test_without_native_ev_meter_no_load_minus_ac_fallback(self):
+        t=stamp('2026-12-29T12:00:00+11:00');opts,native,_=fixture_options(False)
+        opts['legacy_bindings']='{}'
+        app=build_runtime(opts,path=':memory:',token='test-token',
+            http=FakeSupervisorHTTP(backend_states(t,native)),ws=FakeWS)
+        try:
+            app.peer.t=t
+            app.source.cache['load']=dict(row(t,8000,'W'),entity_id=native['load'])
+            app.source.cache['ac']=dict(row(t,0,'kW'),entity_id=native['ac'])
+            app.peer._native_ev_observation(app,app.source.cache)
+            self.assertFalse(app.source.inputs.ev_active)
+            self.assertEqual(app.source.inputs.ev_power_kw,0.)
+            self.assertIn('not configured',app.d['ev_measurement_status'])
+        finally:app.stop()
+
+    def test_health_and_ev_notifications_reuse_existing_target(self):
         t=stamp('2026-12-29T12:00:00+11:00'); opts,native,c=fixture_options(True)
-        opts.update(ev_reporting_enabled=True,legacy_notifications_retired=True,
-                    notify_service='notify.example_target')
-        states=backend_states(t,native,c)
-        states[native['load']]=dict(row(t,6800,'W'),entity_id=native['load'])
-        states[native['ac']]=dict(row(t,.4,'kW'),entity_id=native['ac'])
-        http=FakeSupervisorHTTP(states)
+        opts.update(legacy_notifications_retired=True,notify_service='notify.example_target')
+        http=FakeSupervisorHTTP(backend_states(t,native,c))
         app=build_runtime(opts,path=':memory:',token='test-token',http=http,ws=FakeWS)
         try:
-            # Preserve the established reporting equation: charger amps ×
-            # calibration × fresh voltage, after the legacy load/AC detector.
-            app.local.l['charger_a']=26.895
-            app.local.l['factor']=.97
-            app.source.inputs=__import__('dataclasses').replace(app.source.inputs,
-                load_profile_kw=(.4,)*24,load_profile_complete_days=7)
-            app.peer.t=t
-            app.plan(t+180,t+300)
-            for key,entity in native.items():app.peer.states[eid(key)]=states[entity]
-            app.peer.t=t;app.connect()
-            app.peer.voltage=dict(row(t,230,'V'),entity_id=native['voltage'])
-            for n in range(1,46):
-                now=t+15*n
-                changes=[]
-                for key,entity in native.items():
-                    if key=='voltage':
-                        app.peer.voltage=dict(row(now,230,'V'),entity_id=entity)
-                        continue
-                    if key=='grid_power':
-                        # Ingest routes this optional chart-only source outside
-                        # Runtime.step so it cannot enter the planning loop.
-                        app.peer.grid_power=dict(row(now,0,'W'),entity_id=entity)
-                        continue
-                    old=app.peer.states[eid(key)]
-                    fresh=dict(old,last_updated=__import__('runtime').iso(now),last_reported=__import__('runtime').iso(now))
-                    if key=='load':fresh=dict(row(now,6800,'W'),entity_id=entity)
-                    elif key=='ac':fresh=dict(row(now,.4,'kW'),entity_id=entity)
-                    changes.append((key,fresh))
-                app.step(now,changes)
-            samples=[json.loads(x[2]['payload']) for x in http.calls
-                     if x[0]=='POST' and x[1].endswith('/mqtt/publish') and x[2]['topic']=='tyn/ev/state']
-            self.assertGreaterEqual(len(samples),40)
-            active=[x for x in samples if x['power_kw']>5.5]
-            self.assertGreaterEqual(len(active),40)
-            self.assertTrue(all(abs(x['power_kw']-6.0)<.01 for x in active))
-            # Ten minutes of established detected power integrates to 1 kWh.
-            ten_minute=[x for x in active if x['observed_at']<=active[0]['observed_at']+600]
-            energy=sum(b['power_kw']*(b['observed_at']-a['observed_at'])/3600
-                       for a,b in zip(ten_minute,ten_minute[1:]))
-            self.assertAlmostEqual(energy,1.0,places=2)
+            app.d['events']=[{'kind':'start','at':t,'start':t,'kwh':0.,'elapsed':0.}]
+            app.notifier.deliver(tuple(app.d['events']),t)
+            app.health_warnings.update({'command_readback_safe_or_release_failure':True},t+1)
             notices=[x for x in http.calls if x[0]=='POST' and '/notify/send_message' in x[1]]
-            titles=[x[2]['title'] for x in notices]
-            self.assertIn('EV charging started',titles)
-            self.assertIn('EV plan exceeded',titles)
-            self.assertEqual(titles.count('EV charging started'),1)
-            # A true actual stop is detected after the measured load residual
-            # drops and produces one stop notification.
-            for n in range(46,51):
-                now=t+15*n;changes=[]
-                for key,entity in native.items():
-                    if key=='voltage':
-                        app.peer.voltage=dict(row(now,230,'V'),entity_id=entity);continue
-                    if key=='grid_power':
-                        app.peer.grid_power=dict(row(now,0,'W'),entity_id=entity);continue
-                    old=app.peer.states[eid(key)]
-                    fresh=dict(old,last_updated=__import__('runtime').iso(now),last_reported=__import__('runtime').iso(now))
-                    if key=='load':fresh=dict(row(now,800,'W'),entity_id=entity)
-                    elif key=='ac':fresh=dict(row(now,.4,'kW'),entity_id=entity)
-                    changes.append((key,fresh))
-                app.step(now,changes)
-            notices=[x for x in http.calls if x[0]=='POST' and '/notify/send_message' in x[1]]
-            titles=[x[2]['title'] for x in notices]
-            self.assertIn('EV charging stopped',titles)
-            self.assertEqual(titles.count('EV charging stopped'),1)
-            last_t=t+750
-            stale_row=dict(row(last_t+60,6800,'W'),entity_id=native['load'])
-            before_stale=[x for x in http.calls
-                          if x[0]=='POST' and x[1].endswith('/mqtt/publish')
-                          and x[2]['topic']=='tyn/ev/state']
-            app.step(last_t+120,[('load',stale_row)])
-            # No report is emitted when the native provider declares a role stale;
-            # MQTT expire_after=35 makes the power entity unavailable.
-            after=[json.loads(x[2]['payload']) for x in http.calls
-                   if x[0]=='POST' and x[1].endswith('/mqtt/publish') and x[2]['topic']=='tyn/ev/state']
-            # The accelerated step catches up two due samples before the stale
-            # event; nothing is emitted once the source is over 35 seconds old.
-            self.assertEqual(len(after),len(before_stale)+2)
-            self.assertEqual(after[-1]['observed_at'],last_t+30)
+            self.assertEqual(len(notices),2)
+            self.assertTrue(all(x[2]['entity_id']=='notify.example_target' for x in notices))
+            self.assertFalse(any('/mqtt/publish' in x[1] for x in http.calls))
         finally:app.stop()
+
+    def test_health_notifications_are_independent_of_legacy_ev_owner(self):
+        t=stamp('2026-12-29T12:00:00+11:00'); opts,native,c=fixture_options(True)
+        opts.update(legacy_notifications_retired=False,health_notifications_enabled=True,
+                    notify_service='notify.example_target')
+        http=FakeSupervisorHTTP(backend_states(t,native,c))
+        app=build_runtime(opts,path=':memory:',token='test-token',http=http,ws=FakeWS)
+        try:
+            self.assertIsNone(app.notifier)
+            self.assertIsNotNone(app.health_notifier)
+            app.health_warnings.update({'command_readback_safe_or_release_failure':True},t)
+            app.health_notifier.deliver([{'kind':'beyond_plan','at':t,'start':t-3600}],t)
+            notices=[x for x in http.calls if x[0]=='POST' and '/notify/send_message' in x[1]]
+            self.assertEqual(len(notices),2)
+            self.assertTrue(all(x[2]['entity_id']=='notify.example_target' for x in notices))
+            # EV start/stop remains owned externally while legacy TYN delivery
+            # is not retired as a side effect of enabling health warnings.
+            app.health_notifier.deliver([{'kind':'start','at':t,'start':t}],t)
+            notices=[x for x in http.calls if x[0]=='POST' and '/notify/send_message' in x[1]]
+            self.assertEqual(len(notices),2)
+        finally:app.stop()
+
+    def test_notify_transport_supports_entity_and_legacy_service_targets(self):
+        t=stamp('2026-12-29T12:00:00+11:00'); opts,native,_=fixture_options(False)
+        http=FakeSupervisorHTTP(backend_states(t,native))
+        client=Supervisor({},(),http=http,ws=FakeWS,token='test-token',write_enabled=True)
+        client.notify('notify.example_mobile','TYN warning','Example warning',target_kind='service')
+        client.notify('notify.example_target','TYN warning','Example warning')
+        posts=[x for x in http.calls if x[0]=='POST']
+        self.assertEqual(posts,[
+            ('POST','/core/api/services/notify/example_mobile',{'title':'TYN warning','message':'Example warning'}),
+            ('POST','/core/api/services/notify/send_message',{'entity_id':'notify.example_target','title':'TYN warning','message':'Example warning'})])
+        with self.assertRaises(PermissionError):
+            client.notify('switch.example_target','TYN warning','Example warning',target_kind='service')
+        with self.assertRaises(PermissionError):
+            client.notify('notify.example_target','TYN warning','Example warning',target_kind='arbitrary')
 
 if __name__=='__main__': unittest.main()

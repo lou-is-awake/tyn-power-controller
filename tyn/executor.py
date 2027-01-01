@@ -506,6 +506,9 @@ class Controller:
             if mismatch:
                 self.safe_now('ordinary dispatch actual profile mismatch')
                 return
+            # The current target matched fresh device readback. This is the
+            # recovery evidence needed to clear a prior dispatch error.
+            self.last_dispatch_error=None
             if not self.armed:
                 if self.j.dirty():self.safe_now('dirty journal recovery')
                 return
@@ -847,6 +850,11 @@ class Controller:
                 status='vova_complete'
             else:
                 status='exception_or_guard'
+            if (record and status=='vova_complete' and details is not None and
+                    details is not prior):
+                details['slot_start']=self._timing_iso(slot)
+                details['completed_at']=self._timing_iso(self.clock())
+                details['read_only']=False
             return result
         finally:
             self.timing['va_resolve']={'started_at':self._timing_iso(started),

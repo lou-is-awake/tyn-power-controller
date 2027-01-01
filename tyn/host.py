@@ -145,27 +145,6 @@ class Source:
     def assess_evening(self,rows,**preferences):
         from migration import evening
         self.inputs=evening(self.inputs,self.clock(),rows,**preferences)
-    def sample_session(self,session,ac_kw,voltage,reported,meter=None):
-        t=self.clock()
-        q=self.telemetry_status()
-        # EV/session observation is owned by its actual load and AC inputs;
-        # battery SOC is irrelevant to passive EV metering and notifications.
-        # Fresh AC is needed to distinguish an EV start from AC consumption.
-        # Once a session is active, a fresh total-load measurement is enough to
-        # confirm its legacy 5.5 kW / 60 s stop condition when AC telemetry is
-        # temporarily unavailable. Never use a stale AC value for either path.
-        if self.local_learning is None or not q['load']['dispatch_fresh']:
-            session.pending=None
-            return None
-        ac_fresh=q['ac']['dispatch_fresh']
-        if not ac_fresh and not session.active:
-            session.pending=None
-            return None
-        if not ac_fresh:
-            ac_kw=None
-        total=value(self.cache['load'],'W')/1000
-        self.inputs=session.sample(self.inputs,t,total,ac_kw,self.local_learning['charger_a'],
-            self.local_learning['factor'],voltage,reported,meter)
     def run(self,notify,stop):
         """One blocking subscriber. Stop.wait returns true on shutdown."""
         while not stop.is_set():
@@ -434,8 +413,6 @@ class Source:
         i=replace(self.inputs,observed_at=p.observed,soc=p.soc,
             observation_valid_until=p.soc_valid_until(),pv_net_ac_kw=measured_pv,
             raw_pv_points=tuple(sorted(points.items())),pv_issued_at=issue,pv_forecast_valid_until=times[-1]+900,
-            ev_total_load_kw=load,ev_ac_power_kw=(quality['ac']['value'] if quality['ac']['status']=='fresh' else 0.),
-            ev_ac_available=quality['ac']['status']=='fresh',
             reserve_soc=p.floor,price_issued_at=(a.issued if current_price_valid else 0.),
             import_price_intervals=import_intervals,export_price_intervals=export_intervals)
         if self.local_learning is not None:

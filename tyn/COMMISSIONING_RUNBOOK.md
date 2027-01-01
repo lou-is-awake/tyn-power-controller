@@ -1,4 +1,4 @@
-# Commissioning, operation handover, and rollback — Version 1.00
+# Commissioning, operation handover, and rollback — Version 1.01
 
 This runbook describes a human-approved ownership transfer. Installing or starting the App does not authorize control. Do not operate two writers in parallel.
 
@@ -17,7 +17,7 @@ This runbook describes a human-approved ownership transfer. Installing or starti
 4. Validate the six commissioning aliases against actual device domains, units, options, limits, and readbacks. Keep EV reporting and notifications disabled unless separately reviewed.
 5. Only after the owner explicitly confirms sole ownership transfer, set commissioning mode and `ownership_handover_verified: true`, then restart.
 6. Verify TYN reaches SAFE from actual device readbacks and remains disarmed. A dashboard state or command acknowledgement is not enough.
-7. Resolve any failed or unavailable readback. The owner may then separately arm through authenticated admin ingress and confirm actual readbacks and stable operation. Enable optional EV reporting only after ownership is verified; the existing HA Integration energy helper, if used, must retain its entity and statistic identity. Its source may be deliberately changed to the discovered TYN EV power entity with unique ID `tyn_ev_actual_power`. Enable notifications only once the corresponding legacy notification automation is retired and the specific notify service is configured.
+7. Resolve any failed or unavailable readback. The owner may then separately arm through authenticated admin ingress and confirm actual readbacks and stable operation. Configure both optional native EV meter bindings only when an existing physical or synthetic HA meter is available. Preserve that meter and its statistic identity. Keep native EV start/stop notifications with their independent owner. The `health_notifications_enabled` option separately controls TYN health transitions and planned-EV overrun warnings through the configured `notify_service`.
 
 If the owner has not confirmed the transfer, remain observe-only and disarmed.
 
@@ -31,7 +31,7 @@ If the owner has not confirmed the transfer, remain observe-only and disarmed.
 
 ## Removal
 
-Observe-only stop/uninstall does not issue device writes. If commissioning enabled EV MQTT discovery, disable reporting and remove only TYN’s retained discovery configuration using the authorized HA MQTT service by publishing an empty retained payload to `homeassistant/sensor/tyn_ev_power/config`. Confirm the TYN EV entity is gone; do not delete a pre-existing Energy Integration entity, its statistic identity, or Recorder history. The App lifecycle does not guarantee retained-discovery cleanup after a crash or forced uninstall.
+Version 1.01 no longer publishes the TYN-owned EV power sensor and does not write to MQTT to clean up earlier retained discovery. If Version 1.01 had `ev_reporting_enabled: true`, first inspect whether any existing meter consumes `sensor.tyn_ev_actual_power`; move that meter to its existing native EV power source before removing TYN discovery. Then, only as a separate operator-approved migration, publish an empty retained payload to `homeassistant/sensor/tyn_ev_power/config` and verify the TYN power entity is removed. Version 1.01 published one retained power discovery config and non-retained `tyn/ev/state` power messages; source and tests show no TYN EV energy discovery topic. Do not delete a pre-existing HA Energy Integration entity, its statistic identity, Recorder history, or the independently owned native EV meter/session/notification automation. For the documented installed Version 1.01 configuration with EV reporting false, no automatic broker cleanup is needed. No MQTT cleanup is performed by this candidate.
 
 App policy and learned state live under TYN’s `/data` directory. Back up before removal. Remove only TYN-owned data through the supported Supervisor administrator workflow. Do not remove other apps’ data.
 

@@ -1,12 +1,12 @@
-# Forecaster adaptation for your household — Version 1.00
+# Forecaster adaptation for your household — Version 1.01
 
-TYN is an **as-is, site-specific reference implementation**, not plug-and-play energy software. It has no support commitment, promised updates, or compatibility guarantee. Functionality beyond the original installation is unvalidated. This guide explains how a technically capable user can study and adapt the forecast model for their own installation; it does not certify that adaptation as safe or accurate.
+TYN is an **as-is, operator-configured reference implementation**, not plug-and-play energy software. It has no support commitment, promised updates, or compatibility guarantee. Functionality beyond an example installation is unvalidated. This guide explains how a technically capable user can study and adapt the forecast model for their own installation; it does not certify that adaptation as safe or accurate.
 
 TYN’s product goal is to automate electricity buying and selling around household priorities. Its load forecast can include an owner-learned basic household profile, planned EV charging, AC expectations/schedules, and detected elevated appliance use. These plans inform forecasting. They do not necessarily issue commands to an EV charger or AC appliance. The App’s separate inverter control path is protected by independent ownership, authority, executor, heartbeat, SAFE and readback checks. Do not weaken or bypass those checks to make a forecast fit.
 
 ## Read the implementation first
 
-This guide describes the forecast model used by TYN. Review any differences against the Version 1.00 source and tests. Use these files as the source of truth:
+This guide describes the forecast model used by TYN. Review any differences against the Version 1.01 source and tests. Use these files as the source of truth:
 
 - [`forecaster.py`](forecaster.py): `ForecastSettings`, `ForecastInputs`, pure `Forecast`, PV and load composition, `tyn.forecast.v1` output.
 - [`migration.py`](migration.py): seven-day profile compilation, BOM weather assessment, evening AC intervals, EV session estimate, validated profile seed, PV learning qualification.
@@ -34,7 +34,7 @@ The 0.012 kW subtraction is a 12 W boundary adjustment present in the implementa
 
 Forecast metadata calls a profile qualified after at least seven complete days and while the profile timestamp is no more than eight days old. Learning-quality flags are separate from plant authority and safety gates.
 
-The optional `profile_seed` path is not ordinary tuning. It requires the documented schema, 24 hourly means, exactly 168 aligned Recorder records, statistic IDs and a real trace reference; the app validates the supplied metadata but cannot prove that an external trace is authentic. Its bounds are 0–20 kW per hour and a completion timestamp no more than eight days old. The schema uses Australia/Sydney local-midnight boundaries. Check DST-edge windows carefully: the live compiler also checks the elapsed-hour count, while the seed format requires 168 records. Do not fabricate missing hours to force acceptance.
+The optional `profile_seed` path is not ordinary tuning. It requires the documented schema, 24 hourly means, exactly 168 aligned Recorder records, statistic IDs and a real trace reference; the app validates the supplied metadata but cannot prove that an external trace is authentic. Its bounds are 0–20 kW per hour and a completion timestamp no more than eight days old. The schema uses the configured local time zone local-midnight boundaries. Check DST-edge windows carefully: the live compiler also checks the elapsed-hour count, while the seed format requires 168 records. Do not fabricate missing hours to force acceptance.
 
 **Model limit:** the base profile is one average per hour, not a weekday/weekend, seasonal, occupancy, or tariff-aware model. Existing elevated appliance and explicit EV/AC overlays provide other behavior. Do not claim the model learns every household schedule.
 
@@ -58,26 +58,26 @@ These constants are embedded in code and reflect an inherited model, not a unive
 
 The source detects an elevated appliance event from 500 W excess in one bucket or 350 W excess in two consecutive buckets. It tracks an approximately 1.7 kWh, two-hour forecast budget, uses a 70/30 recent-power smoothing step, and clears after eight quiet buckets (each at or below 200 W). The forecast overlay is capped at 3 kW. These are implementation thresholds inherited from the prior automation, not editable `config.yaml` settings and not proven for every appliance mix.
 
-The detector compares `home_w`, AC less the 12 W offset, and the hour’s base profile. Its results can be wrong when the household boundary or AC/EV subtraction is wrong. Check source-meter semantics and held-out actuals before tuning thresholds.
+The household learning input is decomposed from total measured site load using the configured native EV power when available. No load-minus-AC EV detector is used in Version 1.01.
 
 ## EV forecast and conversion assumptions
 
 The App has a staged EV plan form with planning method (`SOC` or `Duration`), scheduled Sydney-local start time, start and target SOC, and duration. Fresh-install preferences include 20% start SOC, 80% target SOC, 3 hours duration, and 1.25 kWh per SOC percentage point. These are defaults, not observations or universal battery characteristics.
 
-EV power is estimated from configured charger current, calibration factor, and voltage. The current fresh-install values are 26 A and factor 0.97; the pure forecaster caps planned/detected EV power at 7.3 kW. The session path uses a fresh valid voltage from 180–270 V when available, otherwise 240 V. The dashboard validates charger current 1–40 A, factor 0.9–1.0, and energy-per-SOC 0.1–5 kWh in the relevant settings path. Change calibration only when measured sessions support it.
+EV plan power continues to use the existing charger-current, calibration-factor, and SOC/duration settings. When live metering is configured, actual session power and energy come from native HA inputs; the planning calibration does not synthesize a second live meter.
 
 Automatic session detection subtracts fresh AC power from fresh total load and looks for residual power over 5.5 kW held for 60 seconds. Without a fresh load/AC report it does not infer a new session from a stale cached value. The active session and committed forecast plan are combined by maximum, not added twice.
 
-Adapt charger current, measured voltage assumptions, conversion factor, battery energy-per-SOC, start/target SOC, duration, and schedule to the actual charger/vehicle and measurement boundary. Do not treat the EV plan as a charger command; EV reporting and control-related behavior are separate options and remain off initially.
+Adapt charger current, measured voltage assumptions, conversion factor, battery energy-per-SOC, start/target SOC, duration, and schedule to the actual charger/vehicle and measurement boundary. Do not treat the EV plan as a charger command. Version 1.01 uses native EV meter inputs and does not publish the previous duplicate TYN EV power sensor.
 
 ## PV forecast and correction layers
 
-The `tyn.forecast.v1` provider treats the PV boundary as **NET_AC**. The legacy wire key `pv_dc_kw` is still emitted with net AC kW semantics; do not apply a second DC-to-AC conversion. Solcast source points are timestamped and use the configured estimate field. The provider builds its physical horizon from source validity and timestamped points; it does not invent missing intervals or extend the horizon to a fixed 30 hours.
+The `tyn.forecast.v1` provider treats the PV boundary as **NET_AC**. The legacy wire key `pv_dc_kw` is still emitted with net AC kW semantics; do not apply a second DC-to-AC conversion. configured PV forecast provider source points are timestamped and use the configured estimate field. The provider builds its physical horizon from source validity and timestamped points; it does not invent missing intervals or extend the horizon to a fixed 30 hours.
 
 The PV forecast layer is:
 
 ```text
-raw Solcast estimate
+raw configured PV forecast provider estimate
 × site horizon shade factor
 × valid upstream cloud factor (clamped 0..1)
 × (1 - qualified adaptive reduction)
@@ -87,10 +87,10 @@ raw Solcast estimate
 - A physical calibration factor is applied only when finite, greater than 0 and at most 1.5, and dated within 30 days; otherwise the neutral factor 1.0 is used.
 - The built-in shade horizon has azimuth points 255° through 345° and corresponding altitude values in `ForecastSettings`. Shade geometry uses `zone.home` latitude/longitude. If shading is enabled but coordinates are missing/invalid, the learner is not qualified. Those horizon points are inherited starting values, not a universal roof or tree-line survey.
 - Fresh-install persisted local choices set shading and adaptive correction false, even though standalone `ForecastSettings` constructor defaults are true. Check the App’s persisted settings rather than assuming the pure-class defaults describe a fresh HA App.
-- Adaptive correction requires enabled/qualified state, matching Solcast issue vintage and shade setting, a same-local-day observation, valid generation freshness (420 seconds), and reduction within 0–70%. The learner consumes qualified five-minute PV/SOC evidence. The source tests cover three consecutive under-forecast points before initial correction, decay/reset cases, and stale-state rejection. It is not a generic cloud predictor.
+- Adaptive correction requires enabled/qualified state, matching configured PV forecast provider issue vintage and shade setting, a same-local-day observation, valid generation freshness (420 seconds), and reduction within 0–70%. The learner consumes qualified five-minute PV/SOC evidence. The source tests cover three consecutive under-forecast points before initial correction, decay/reset cases, and stale-state rejection. It is not a generic cloud predictor.
 - Cloud attenuation is used only when supplied as a valid upstream factor; the model does not derive it from guessed weather.
 
-Adapt site geometry, shade horizon and the calibration boundary only after comparing timestamp-aligned Solcast forecast with actual net AC PV. A valid model correction must not hide a stale/missing PV input or change the source’s NET_AC contract.
+Adapt site geometry, shade horizon and the calibration boundary only after comparing timestamp-aligned configured PV forecast provider forecast with actual net AC PV. A valid model correction must not hide a stale/missing PV input or change the source’s NET_AC contract.
 
 ## What can be changed, and where
 
@@ -105,7 +105,7 @@ Adapt site geometry, shade horizon and the calibration boundary only after compa
 | Model constants, weather thresholds, horizon points, detector behavior | `forecaster.py`, `migration.py`, `elevated.py` in a user fork | Source change; requires code review, focused tests, and installation validation. |
 | Vo/Va semantics and output contract | `forecaster.py`, bridge/engine consumers | Preserve contract; model tuning is not permission to rewrite safety or decision gates. |
 
-`config.yaml` exposes `app_mode`, ownership handover, bindings, profile seed, EV reporting, and notification options. It does not expose the forecast constants above. Do not invent config keys or edit a live installation’s code to emulate them.
+`config.yaml` exposes `app_mode`, ownership handover, bindings, profile seed and notification options. The legacy `ev_reporting_enabled` option remains accepted for configuration compatibility but no longer publishes MQTT. It does not expose the forecast constants above. Do not invent config keys or edit a live installation’s code to emulate them.
 
 ## Forecast contract consumed by Vo/Va
 
@@ -141,6 +141,10 @@ Before asking an AI assistant to inspect a fork:
 
 ## Evidence and boundaries
 
-The Version 1.00 source contains the modules and tests linked above. The targeted offline suite passed 96 tests; it includes exact EV plan and detector-lease energy conservation without splitting confirmed price intervals. Historic full-discovery results belong to earlier candidates, not this exact package. `test_forecast_provider.py` covers base/AC/EV composition, cutoff and schedule behavior, seven-day profile qualification, PV corrections and validity, and timestamp-bounded horizons. `test_elevated.py` covers event detection and complete-bucket handling. Those are synthetic/offline tests, not household backtesting or hardware qualification.
+Version 1.01 tests include native cumulative-meter session deltas, meter reset/unavailability handling, restart continuity, and plan/load overlap. Historic full-discovery results belong to earlier candidates, not this exact package. `test_forecast_provider.py` covers base/AC/EV composition, cutoff and schedule behavior, seven-day profile qualification, PV corrections and validity, and timestamp-bounded horizons. `test_elevated.py` covers event detection and complete-bucket handling. Those are synthetic/offline tests, not household backtesting or hardware qualification.
 
-An earlier candidate was observed installed and armed on the original HA installation with confirmed Vo/Va and executor decisions. These observations are site-specific and do not provide a forecast error study or establish results on another installation. No model accuracy beyond the original Sigenergy/Amber Express/Solcast setup is claimed here.
+No hardware, tariff, integration, or forecast accuracy qualification is claimed here.
+
+## Native EV measurement in Version 1.01
+
+When live EV measurement is needed, configure the optional `ev_power` and `ev_energy` native bindings together. Power accepts W or kW; cumulative energy accepts Wh or kWh. TYN reads the native session power and computes session energy from the cumulative meter delta. It does not infer a second EV detector from house load minus AC. Valid unchanged values and true zero remain distinct from unavailable input. A meter reset is exposed as a gap. With no meter binding, EV plans and their forecast contribution continue to work while actual session measurement is explicitly unavailable. Whole-house measured load already includes the EV and is decomposed once for learning. A live measured session and committed plan overlap by maximum contribution, not addition.

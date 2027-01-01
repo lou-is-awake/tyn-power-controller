@@ -79,7 +79,7 @@ class Qualification(TestCase):
                     ev_plan_committed=True,ev_plan_start=slot+900,
                     ev_plan_end=slot+1800,ev_plan_kw=6.,
                     ev_plan_expires_at=slot+1800,
-                    ev_detected_kw=6. if active else 0.)
+                    ev_power_kw=6. if active else 0.)
                 c.forecast=ForecastProvider(source,clock=lambda:clock[0])
                 captured=[];original=executor_module.decide
                 def capture(plant,slots,**kwargs):

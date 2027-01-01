@@ -5,13 +5,15 @@ from transport import Supervisor
 import json,signal,threading
 import sqlite3
 
-NATIVE=(set(ROLES+READ+EXTRA)-{'energy'})|{'voltage','grid_power'}
-OPTIONAL_NATIVE={'fallback','dew','humidity','room','battery_power','grid_power'}
+NATIVE=(set(ROLES+READ+EXTRA)-{'energy'})|{'voltage','grid_power','ev_power','ev_energy'}
+OPTIONAL_NATIVE={'fallback','dew','humidity','room','battery_power','grid_power','ev_power','ev_energy'}
 REQUIRED_NATIVE=NATIVE-OPTIONAL_NATIVE
 DOMAINS={'bom':'weather','fallback':'weather','backup':'number','remote':'switch','field':'select'}
 def mapping(ids):
     if not REQUIRED_NATIVE<=set(ids) or set(ids)-NATIVE or len(set(ids.values()))!=len(ids):
         raise ValueError('native roles')
+    if bool({'ev_power','ev_energy'} & set(ids)) and not {'ev_power','ev_energy'}<=set(ids):
+        raise ValueError('native EV power and cumulative energy must be configured together')
     for k,v in ids.items():
         if not v.startswith(DOMAINS.get(k,'sensor')+'.'):
             raise ValueError('native sources only')
@@ -27,7 +29,11 @@ class Ingest(Peer):
         # Dashboard-only metering is optional and read-only. It is kept out of
         # Runtime.Source/Vo/Va so adding a chart binding cannot change dispatch.
         self.grid_power={}
-        super().__init__(t,{eid(k):{} for k in ROLES+READ+EXTRA})
+        self.ev_power={}
+        self.ev_energy={}
+        self.ev_configured={'ev_power','ev_energy'}<=set(ids)
+        self.ev_power_current_available=False
+        super().__init__(t,{eid(k):{} for k in ROLES+READ+EXTRA+['ev_power','ev_energy']})
     def attach(self,db):
         self.db=db
         db.execute('CREATE TABLE IF NOT EXISTS telemetry(t REAL PRIMARY KEY,home REAL,ac REAL,pv REAL,soc REAL,ev REAL)')
@@ -46,11 +52,7 @@ class Ingest(Peer):
         # observed prices before NOW without adding a Home Assistant read.
         db.execute('CREATE TABLE IF NOT EXISTS chart_prices(slot REAL PRIMARY KEY,start_at REAL NOT NULL,end_at REAL NOT NULL,buy REAL NOT NULL,fit REAL NOT NULL,source_at REAL NOT NULL)')
         db.execute('CREATE INDEX IF NOT EXISTS chart_prices_time ON chart_prices(start_at,end_at)')
-        db.execute('CREATE TABLE IF NOT EXISTS meter(id INTEGER PRIMARY KEY,total REAL)')
-        db.execute('INSERT OR IGNORE INTO meter VALUES(1,0)')
-        self.total=db.execute('SELECT total FROM meter WHERE id=1').fetchone()[0]
-        self.last=None
-        self.previous=None
+        # Native cumulative energy is the sole live session meter.
         self.pruned=None
         self.chart_pruned=None
         # High-rate grid state changes are accumulated in memory and written
@@ -67,8 +69,6 @@ class Ingest(Peer):
     def gap(self,t):
         self.db.execute('INSERT OR REPLACE INTO telemetry(t) VALUES(?)',(t,))
         self.db.execute('INSERT OR REPLACE INTO telemetry_quality VALUES(?,?,?,?,?,?)',(t,0,0,0,0,0))
-        self.last=None
-        self.previous=None
         self.grid_chart_events.clear()
         self.grid_chart_cursor_at=None
         self.grid_chart_cursor_value=None
@@ -81,26 +81,121 @@ class Ingest(Peer):
         t=self.t
         r=app.source.cache
         quality=app.source.telemetry_status()
-        # EV meter integration requires fresh measured load and AC. Recorder
-        # capture itself is independent of price, PV, SOC and forecast readiness.
-        if not (quality['load']['dispatch_fresh'] and quality['ac']['dispatch_fresh']):
-            if app.local.ev.active:app.d['meter_gap']=True
-            self.last=None;self.previous=None
-            return {}
-        if not self.checked:
-            self.checked=True
-            if app.local.ev.active and self.total<app.d.get('last_meter',0):
-                app.d['meter_gap']=True
-            if self.total==0 and app.local.ev.active and app.local.ev.baseline is not None:
-                self.total=app.d.get('last_meter') or app.local.ev.baseline
-        if self.last is not None and 0<=t-self.last<=15:
-            self.total+=self.previous*(t-self.last)/3600
-        elif app.local.ev.active:app.d['meter_gap']=True
-        self.last=None
-        r['energy']=row(t,self.total,'kWh')
-        self.db.execute('UPDATE meter SET total=? WHERE id=1',(self.total,))
+        self._native_ev_observation(app,r)
+        self.checked=True
         try:return dict(voltage=value(self.voltage,'V'),reported=stamp(self.voltage.get('last_reported') or self.voltage['last_updated']))
         except (ValueError,KeyError,TypeError):return {}
+    @staticmethod
+    def _measurement(row,units):
+        if not row or str(row.get('state','')).lower() in {'unknown','unavailable','none',''}:return None
+        try:
+            unit=row.get('attributes',{}).get('unit_of_measurement')
+            n=float(row['state'])
+            if not __import__('math').isfinite(n) or n<0:return None
+            if unit not in units:return None
+            return n*units[unit]
+        except (KeyError,TypeError,ValueError,OverflowError):return None
+    def _native_ev_observation(self,app,r):
+        """Use native power and cumulative kWh, preserving held values and zero."""
+        if not self.ev_configured:
+            self.ev_power_current_available=False
+            app.source.inputs=__import__('dataclasses').replace(app.source.inputs,
+                ev_active=False,ev_power_kw=0.,ev_active_until=0.,
+                ev_meter_energy_kwh=None,ev_session_energy_start_kwh=None)
+            app.d['energy']=None
+            app.d['ev_measurement_status']='unavailable: native EV meter not configured'
+            return
+        power=self._measurement(r.get('ev_power'),{'W':.001,'kW':1.})
+        energy=self._measurement(r.get('ev_energy'),{'Wh':.001,'kWh':1.})
+        try:energy_at=stamp(r['ev_energy'].get('last_reported') or r['ev_energy']['last_updated'])
+        except (KeyError,TypeError,ValueError,OverflowError):energy_at=None
+        state=app.d.setdefault('native_ev',{})
+        if power is None:
+            self.ev_power_current_available=False
+            # Unavailable is not zero. Preserve only the last confirmed session
+            # within its original bounded forecast lease; never extend it here.
+            active=bool(state.get('active') and self.t<float(state.get('last_valid_at',0))+1800)
+            last_power=float(state.get('last_power_kw',0.)) if active else 0.
+            app.source.inputs=__import__('dataclasses').replace(app.source.inputs,
+                ev_active=active,ev_power_kw=last_power,
+                ev_active_until=float(state.get('last_valid_at',0))+1800 if active else 0.,
+                ev_meter_energy_kwh=None)
+            app.d['ev_measurement_status']='unavailable: native EV power invalid'
+            app.d['energy']=None
+            return
+        self.ev_power_current_available=True
+        active=power>=.05
+        was_initialized=bool(state.get('initialized'))
+        was_active=bool(state.get('active'))
+        prior_energy=state.get('last_energy_kwh')
+        gap=bool(energy is not None and prior_energy is not None and energy<float(prior_energy)-1e-9)
+        if gap:
+            app.d['meter_gap']=True
+            # The reset reading itself is the first known post-gap baseline.
+            # Any energy accumulated before this reading is unrecoverable, so
+            # the session remains explicitly partial.
+            state['baseline']=energy
+            state['partial']=True
+
+        def finish_session(kwh,complete):
+            start=float(state.get('start',self.t))
+            stop=float(state.get('stop_at',self.t))
+            state.update(pending_final=False,last_session_energy_kwh=kwh,
+                         last_session_complete=bool(complete),stop_at=None)
+            app.d['events'].append(dict(kind='stop',at=self.t,start=start,
+                kwh=kwh,elapsed=max(0.,stop-start),complete=bool(complete)))
+            app.d['events']=app.d['events'][-32:]
+
+        if active:
+            if not was_active:
+                state.update(active=True,start=self.t,baseline=energy if not gap else None,
+                    partial=bool(gap),pending_final=False,last_session_energy_kwh=None,
+                    last_session_complete=False,stop_at=None)
+                if was_initialized:
+                    app.d['events'].append(dict(kind='start',at=self.t,start=self.t,kwh=0.,elapsed=0.))
+                    app.d['events']=app.d['events'][-32:]
+            elif state.get('baseline') is None and energy is not None and not gap:
+                # A valid reading after an unavailable/reset gap starts a
+                # partial interval; pre-gap energy is never reconstructed.
+                state['baseline']=energy
+                state['partial']=True
+        elif was_active:
+            state.update(active=False,stop_at=self.t)
+            final_reported=(energy_at is not None and energy_at>=self.t)
+            if energy is not None and final_reported and not gap and state.get('baseline') is not None:
+                finish_session(max(0.,energy-float(state['baseline'])),not bool(state.get('partial')))
+            else:
+                # Power may reach zero before the independent cumulative meter
+                # publishes its final increment. Wait briefly for that report.
+                state.update(pending_final=True,pending_final_deadline=self.t+120.)
+        elif state.get('pending_final'):
+            final_reported=(energy_at is not None and energy_at>=float(state.get('stop_at',self.t)))
+            if energy is not None and final_reported and not gap and state.get('baseline') is not None:
+                finish_session(max(0.,energy-float(state['baseline'])),not bool(state.get('partial')))
+            elif gap or self.t>=float(state.get('pending_final_deadline',self.t)):
+                partial=(max(0.,energy-float(state['baseline']))
+                         if energy is not None and not gap and state.get('baseline') is not None else None)
+                finish_session(partial,False)
+        if energy is not None:state['last_energy_kwh']=energy
+        state.update(last_power_kw=power,last_valid_at=self.t,initialized=True)
+        baseline=state.get('baseline')
+        session_kwh=(max(0.,energy-float(baseline)) if state.get('active') and
+                     energy is not None and baseline is not None and not gap else None)
+        app.local.ev.active=bool(state.get('active'))
+        if state.get('active'):
+            app.local.ev.start=float(state.get('start',self.t))
+            app.local.ev.baseline=baseline
+        app.d['energy']=session_kwh if state.get('active') else state.get('last_session_energy_kwh')
+        if energy is None:status='unavailable: cumulative EV energy invalid'
+        elif state.get('pending_final'):status='final energy pending'
+        elif state.get('active'):status='active partial' if state.get('partial') else 'active'
+        elif state.get('last_session_complete') is False and state.get('last_session_energy_kwh') is not None:status='idle partial'
+        else:status='idle'
+        app.d['ev_measurement_status']=status
+        app.source.inputs=__import__('dataclasses').replace(app.source.inputs,
+            ev_active=active,ev_power_kw=power,ev_active_until=self.t+1800 if active else 0.,
+            ev_session_started_at=float(state.get('start',0.)) if active else 0.,
+            ev_session_energy_start_kwh=baseline,ev_meter_energy_kwh=energy)
     def record(self,app):
         r=app.source.cache
         t=self.t
@@ -141,9 +236,20 @@ class Ingest(Peer):
             # unavailable values remain absent and fail the aggregate closed.
             return item['value'] if item['status'] in ('fresh','stale') else None
         load,ac,pv,soc=(measured(k) for k in ('load','ac','pv','soc'))
-        ev=(app.source.inputs.ev_detected_kw if load is not None and ac is not None else None)
-        home=(max(0.,load/1000-ev) if load is not None and ev is not None else None)
-        self.previous,self.last=(ev,t) if ev is not None else (None,None)
+        ev=(app.source.inputs.ev_power_kw if self.ev_power_current_available and load is not None else None)
+        if load is None:
+            home=None
+        elif ev is not None:
+            home=max(0.,load/1000-ev)
+        else:
+            # Without a live EV meter, keep ordinary household learning alive.
+            # Subtract only a committed EV plan whose contribution is known at
+            # this exact sample; never drop every load bucket as unavailable.
+            plan=app.source.inputs
+            planned=(max(0.,float(plan.ev_plan_kw)) if plan.ev_plan_committed and
+                     plan.ev_plan_start<=t<plan.ev_plan_end and
+                     not (plan.ev_plan_expires_at and t>=plan.ev_plan_expires_at) else 0.)
+            home=max(0.,load/1000-planned)
         self.db.execute('INSERT OR REPLACE INTO telemetry VALUES(?,?,?,?,?,?)',
             (t,home,ac,pv,soc,ev))
         self.db.execute('INSERT OR REPLACE INTO telemetry_quality VALUES(?,?,?,?,?,?)',
@@ -208,33 +314,6 @@ class Ingest(Peer):
         self.grid_chart_cursor_at=float(end)
         if self.grid_chart_cursor_until is not None and end>=self.grid_chart_cursor_until:
             self.grid_chart_cursor_value=None
-    def publish_ev(self,app):
-        """Publish the established detected charger power; HA owns lifetime kWh."""
-        if not getattr(app,'ev_reporting_enabled',False):return
-        from migration import stamp
-        try:
-            for role in ('load','ac'):
-                state=app.source.cache[role]
-                if not 0<=self.t-stamp(state.get('last_reported') or state['last_updated'])<35:
-                    return
-            power=float(app.source.inputs.ev_detected_kw)
-            if not __import__('math').isfinite(power) or power<0 or power>7.3:return
-        except (KeyError,TypeError,ValueError):return
-        if not self.checked:raise RuntimeError('EV meter not initialized')
-        if not hasattr(self,'reporter_initialized'):self.reporter_initialized=False
-        if not self.reporter_initialized:
-            import json
-            app.device.publish_ev('homeassistant/sensor/tyn_ev_power/config',json.dumps({
-                'name':'TYN Power Controller EV Actual Power','unique_id':'tyn_ev_actual_power',
-                'state_topic':'tyn/ev/state','value_template':'{{ value_json.power_kw }}',
-                'unit_of_measurement':'kW','device_class':'power','state_class':'measurement',
-                'expire_after':35,
-                'device':{'identifiers':['tyn_native_app'],'name':'TYN Power Controller EV Reporting'}
-            },separators=(',',':')),retain=True)
-            self.reporter_initialized=True
-        import json
-        app.device.publish_ev('tyn/ev/state',json.dumps({'power_kw':round(power,4),
-            'observed_at':int(self.t)},separators=(',',':')),retain=False)
     def stats(self,period,start,end):
         width,cols={'hour':(3600,('home_ex_ev','ac')),'5minute':(300,('pv','soc'))}[period]
         if end>self.t or start%width or end%width or start>=end:raise ValueError('interval')
@@ -452,10 +531,14 @@ def synthetic_snapshot(app, slot):
                                amber_intervals=prices),
         measurements=dict(soc=p.soc,load_ac_kw=.4,pv_dc_kw=2.0),slots=rows)
 
-def fixture(t,path=':memory:',dispatch=None,synthetic_history=False):
+def fixture(t,path=':memory:',dispatch=None,synthetic_history=False,ev_meter=False):
     demo,policy,inputs,seed=example_inputs(t)
-    ids={k:DOMAINS.get(k,'sensor')+'.example_'+k for k in NATIVE}
-    states={v:dict(demo.states[eid(k)] if k not in ('voltage','grid_power') else row(t,0 if k=='grid_power' else 230,'W' if k=='grid_power' else 'V'),entity_id=v) for k,v in ids.items()}
+    ids={k:DOMAINS.get(k,'sensor')+'.example_'+k for k in NATIVE
+         if ev_meter or k not in {'ev_power','ev_energy'}}
+    states={v:dict(demo.states[eid(k)] if k in (ROLES+READ+EXTRA) else
+                   row(t,0 if k in ('grid_power','ev_power','ev_energy') else 230,
+                       {'grid_power':'W','ev_power':'kW','ev_energy':'kWh'}.get(k,'V')),
+                   entity_id=v) for k,v in ids.items()}
     endpoint=Endpoint(t,states)
     local_midnight=dt(t).replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
     profile_end=local_midnight if synthetic_history else int(t//86400-1)*86400

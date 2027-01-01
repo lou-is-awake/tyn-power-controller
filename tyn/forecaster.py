@@ -50,8 +50,6 @@ class ForecastSettings:
     # day-mask bit 0=Monday; local start/end minute, mode, expected kW
     ac_schedule_rules:tuple[tuple[int,int,int,str,float],...]=()
     ev_power_cap_kw:float=7.3
-    ev_detection_threshold_kw:float=5.5
-    ev_detection_hold_seconds:float=60.
 
     def __post_init__(self):
         ZoneInfo(self.timezone_name)
@@ -95,16 +93,12 @@ class ForecastInputs:
     ev_plan_committed:bool=False
     ev_plan_expires_at:float=0.
     ev_active:bool=False
-    ev_detected_kw:float=0.
+    ev_power_kw:float=0.
     ev_session_started_at:float=0.
     ev_session_energy_start_kwh:float|None=None
     ev_meter_energy_kwh:float|None=None
     ev_plan_notification_sent:bool=False
     ev_active_until:float=0.
-    ev_total_load_kw:float|None=0.
-    ev_ac_power_kw:float=0.
-    ev_ac_available:bool=False
-    ev_candidate_since:float=0.
     reserve_soc:float|None=None
     latitude_deg:float|None=None
     longitude_deg:float|None=None
@@ -248,24 +242,24 @@ class Forecast:
             return min(s.ac_max_kw,1.)
         return 0.
 
-    def _ev_kw(self,t,detected=False,residual=0.):
+    def _ev_kw(self,t):
         i=self.inputs; s=self.settings
         live=0.
         lease_end=min(i.ev_active_until or i.observed_at+1800,i.observed_at+1800)
-        if (i.ev_active or detected) and i.observed_at<=t<lease_end:
-            live=min(s.ev_power_cap_kw,max(0.,float(i.ev_detected_kw or residual)))
+        if i.ev_active and i.observed_at<=t<lease_end:
+            live=min(s.ev_power_cap_kw,max(0.,float(i.ev_power_kw)))
         plan_valid=(i.ev_plan_committed and i.ev_plan_start<=t<i.ev_plan_end and
                     not (i.ev_plan_expires_at and t>=i.ev_plan_expires_at))
         if plan_valid:return max(live,min(s.ev_power_cap_kw,max(0.,float(i.ev_plan_kw))))
         # A projected session may continue after a committed endpoint only
-        # when genuinely fresh post-end observation supports it. A detector
+        # when genuinely fresh post-end observation supports it. A stale
         # state learned before the planned endpoint cannot extend the plan.
         post_end_observed=(i.ev_plan_committed and t>=i.ev_plan_end and
-                           i.observed_at>=i.ev_plan_end and (i.ev_active or detected))
+                           i.observed_at>=i.ev_plan_end and i.ev_active)
         if i.ev_plan_committed and t>=i.ev_plan_end and not post_end_observed:return 0.
         return live
 
-    def _ev_average_kw(self,start,end,detected=False,residual=0.):
+    def _ev_average_kw(self,start,end):
         """Integrate EV contribution inside one unchanged provider interval.
 
         EV timestamps describe power-time overlap; they are not telemetry or
@@ -283,21 +277,8 @@ class Forecast:
             if _finite(edge) and start<float(edge)<end:edges.add(float(edge))
         points=sorted(edges);energy=0.
         for a,b in zip(points,points[1:]):
-            energy+=self._ev_kw((a+b)/2,detected,residual)*(b-a)/3600.
+            energy+=self._ev_kw((a+b)/2)*(b-a)/3600.
         return energy/((end-start)/3600.)
-
-    def _ev_detection(self,now):
-        i,s=self.inputs,self.settings
-        # No current load/AC report means no new detector evidence. Preserve an
-        # already observed session within its normal expiry, but never infer a
-        # new EV event from a stale cached value.
-        if i.ev_total_load_kw is None:
-            return bool(i.ev_active),0.,False,False
-        residual=max(0.,float(i.ev_total_load_kw)-(max(0.,float(i.ev_ac_power_kw)) if i.ev_ac_available else 0.))
-        candidate=residual>=s.ev_detection_threshold_kw
-        stable=bool(i.ev_candidate_since and i.ev_candidate_since<=now and now-i.ev_candidate_since>=s.ev_detection_hold_seconds)
-        detected=(candidate and stable) if not i.ev_active else not ((not candidate) and stable)
-        return detected,residual,candidate,stable
 
     def _pv_kw(self,t):
         i=self.inputs; s=self.settings
@@ -338,7 +319,8 @@ class Forecast:
         # support this forecast while first-week learning continues.
         if i.load_profile_as_of>now: raise ValueError("future base load profile")
         if int(slot)!=slot or slot%300: raise ValueError("slot must align to five minutes")
-        ev_detected,residual,ev_candidate,ev_stable=self._ev_detection(now)
+        # Native EV session ownership is supplied by the configured HA meter.
+        # Forecasting never recreates a second load-minus-AC detector.
         step=s.cadence_seconds
         # The horizon is the timestamped source bridge, never a synthetic
         # fixed 30-hour/360-slot window and never extrapolated past Solcast.
@@ -379,7 +361,7 @@ class Forecast:
                     if ident and a<=t<b: active[ident]=max(active.get(ident,0.),max(0.,float(kw)))
                 elevated=sum(active.values()) # duplicate IDs collapse; distinct plans add
             ac=self._ac_kw(t)
-            ev=self._ev_average_kw(t,period_end,ev_detected,residual) if i.load_profile_excludes_ev else 0.
+            ev=self._ev_average_kw(t,period_end) if i.load_profile_excludes_ev else 0.
             pv=self._pv_kw(t)
             rows.append(dict(start=datetime.fromtimestamp(t,timezone.utc).isoformat(),duration_hours=(period_end-t)/3600,
                 pv_dc_kw=pv,load_ac_kw=max(0.,base+elevated+ac+ev),reserve_soc=float(i.reserve_soc if i.reserve_soc is not None else s.reserve_soc)))
@@ -392,7 +374,7 @@ class Forecast:
             pv_dc_kw=(max(0.,float(i.pv_net_ac_kw)) if i.pv_net_ac_kw is not None else None),
             load_ac_kw=max(0.,float(i.base_load_kw or 0.)),charge_limit_dc_kw=16.8,discharge_limit_dc_kw=19.2,
             grid_import_limit_ac_kw=12.,grid_export_limit_ac_kw=10.)
-        ev_active=i.ev_active or ev_detected
+        ev_active=i.ev_active
         ev_status="active" if ev_active else ("committed" if i.ev_plan_committed and i.ev_plan_end>now and (not i.ev_plan_expires_at or now<i.ev_plan_expires_at) else "expired_or_idle")
         physical_end=datetime.fromisoformat(rows[-1]["start"]).timestamp()+float(rows[-1]["duration_hours"])*3600
         raw_current=self._at(i.raw_pv_points,slot,None)
@@ -421,8 +403,6 @@ class Forecast:
             ev_plan_status=ev_status,ev_session_started_at=iso(i.ev_session_started_at) if i.ev_session_started_at else "",
             ev_session_energy_start_kwh=i.ev_session_energy_start_kwh,ev_meter_energy_kwh=i.ev_meter_energy_kwh,
             ev_notify_plan_expired=bool(i.ev_plan_committed and i.ev_plan_end<=now and not i.ev_plan_notification_sent),
-            ev_detection_candidate=ev_candidate,ev_detection_stable=ev_stable,ev_detected_residual_kw=residual,
-            ev_notification_event=("session_started" if ev_active and not i.ev_active else "session_stopped" if i.ev_active and not ev_active else ""),
             ac_observed_phase=i.ac_observed_phase,ac_cutoff_local=f"{s.ac_cutoff_hour:02d}:{s.ac_cutoff_minute:02d}",
             calibration_age_seconds=max(0.,now-i.physical_factor_as_of) if i.physical_factor_as_of else None)
         return dict(schema_version=self.schema_version,snapshot_id=f"forecast-{slot}",as_of=iso(slot),observed_at=iso(i.observed_at),

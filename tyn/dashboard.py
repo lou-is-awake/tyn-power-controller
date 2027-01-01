@@ -514,7 +514,7 @@ function evSummary(x){
 function buildPlans(s){
  const ev=s.ev||{},ac=s.ac||{},set=s.settings||{}
  txt('ev-session',ev.session_state||'Session unknown')
- txt('ev-detail',join(ev.plan_status,period(ev.plan_window),count(ev.expected_energy_kwh)?ev.expected_energy_kwh+' kWh expected':'',count(ev.session_energy_kwh)?ev.session_energy_kwh.toFixed(1)+' kWh delivered':'',count(ev.detected_power_kw)?ev.detected_power_kw.toFixed(1)+' kW detected':'',ev.notification_state))
+ txt('ev-detail',join(ev.plan_status,period(ev.plan_window),count(ev.expected_energy_kwh)?ev.expected_energy_kwh+' kWh expected':'',count(ev.session_energy_kwh)?ev.session_energy_kwh.toFixed(1)+' kWh delivered':'',count(ev.measured_power_kw)?ev.measured_power_kw.toFixed(1)+' kW measured':'',ev.notification_state))
  txt('ev-plan-methods','Choose a start at least 3 minutes ahead. Stage to review, then commit.')
  txt('ev-draft',stagedEV?'Staged · '+evSummary(stagedEV.fields):evSummary(null))
  el('ev-plan-form').innerHTML=(s.forms?.ev||[]).map(f=>{
@@ -1108,12 +1108,17 @@ class NativeDashboardRuntime:
             p=self._policy_with(self.draft_policy);f=self._forecast_with(self.draft_settings)
             cal=dict(self.draft_calibration)
             payload_json=self._settings_json(p,f,cal)
-            with self.db:
-                cur=self.db.execute("UPDATE app_settings SET revision=revision+1,payload=?,updated_at=? WHERE id=1 AND revision=?",(payload_json,app.peer.t,self.settings_revision))
-                if cur.rowcount!=1:raise DraftConflict("Active settings changed during apply; refresh state")
-            self.source.policy,self.source.settings=p,f
-            self.active_calibration=cal
-            app.local.l.update(cal);app.local.save()
+            try:
+                with self.db:
+                    cur=self.db.execute("UPDATE app_settings SET revision=revision+1,payload=?,updated_at=? WHERE id=1 AND revision=?",(payload_json,app.peer.t,self.settings_revision))
+                    if cur.rowcount!=1:raise DraftConflict("Active settings changed during apply; refresh state")
+                self.source.policy,self.source.settings=p,f
+                self.active_calibration=cal
+                app.local.l.update(cal);app.local.save()
+            except Exception:
+                app.errors['settings']='apply, rollback, or persistence failed'
+                raise
+            app.errors.pop('settings',None)
             self.settings_revision+=1
             self._rotate_draft_token()
             self.draft_policy=p;self.draft_settings=f;self.draft_calibration=dict(cal)
@@ -1193,7 +1198,6 @@ class NativeDashboardRuntime:
     def _notifications(self,metadata):
         intents=[]
         if metadata.get("ev_notify_plan_expired"):intents.append({"kind":"ev_plan_expired","at":metadata.get("physical_horizon_end")})
-        if metadata.get("ev_notification_event"):intents.append({"kind":metadata["ev_notification_event"],"at":metadata.get("ev_session_started_at") or metadata.get("physical_horizon_end")})
         for e in self.app.d.get("events",[])[-12:]:
             if e.get("kind") in {"start","stop","beyond_plan"}:
                 intents.append({"kind":"ev_"+e["kind"],"at":e.get("at"),"expected_energy_kwh":e.get("kwh")})
@@ -1419,7 +1423,7 @@ class NativeDashboardRuntime:
         ev_end=i.ev_plan_end if i.ev_plan_committed else intent.get("end")
         ev_kw=i.ev_plan_kw if i.ev_plan_committed else intent.get("charger_kw")
         ev_energy=intent.get("expected_energy_kwh")
-        ev={"session_state":"Session active (load-derived)" if app.local.ev.active else "Power detected" if i.ev_active else "No active session detected",
+        ev={"session_state":"Session active (metered)" if app.local.ev.active else "Power measured" if i.ev_active else "No active session",
             "stage_token":self.ev_stage_token,
             "plan_status":"Committed" if i.ev_plan_committed else "Expired" if intent and ev_end and ev_end<=now else "No active plan",
             "plan_window":f"{local_ts(ev_start)} → {local_ts(ev_end)}" if ev_start and ev_end else None,
@@ -1427,7 +1431,7 @@ class NativeDashboardRuntime:
             "expected_energy_kwh":ev_energy,"charger_kw":ev_kw,"method":intent.get("method"),
             "start_soc":intent.get("start_soc"),"target_soc":intent.get("target_soc"),
             "duration_hours":intent.get("duration_hours"),
-            "session_energy_kwh":app.d.get("energy"),"detected_power_kw":i.ev_detected_kw,
+            "session_energy_kwh":app.d.get("energy"),"measured_power_kw":i.ev_power_kw,
             "saved_plan_preferences":{"method":saved_method,"start_time":saved_start,
                 "target_soc":local.get("ev_target_soc"),"start_soc":local.get("ev_start_soc"),
                 "duration_hours":local.get("ev_duration_hours"),
@@ -1435,7 +1439,7 @@ class NativeDashboardRuntime:
             "elevated_load_event":{"active":bool(local.get("elevated_event",{}).get("a",0)),
                 "observed_extra_kwh":float(local.get("elevated_event",{}).get("e",0))/1000,
                 "quiet_buckets":int(local.get("elevated_event",{}).get("q",0))},
-            "detection_candidate":i.ev_candidate_since>0,"notification_intents":self._notifications(meta),
+            "detection_candidate":False,"notification_intents":self._notifications(meta),
             "notification_state":"Intents displayed only; not sent"}
         ac_windows=[{"start":local_ts(a),"end":local_ts(b),"kw":kw,"mode":mode} for a,b,kw,mode in i.ac_intervals]
         ac={"status":"Weather blocked" if app.errors.get("sample") else "Forecast / schedule","heating":i.ac_heating_expected,"cooling":i.ac_cooling_expected,

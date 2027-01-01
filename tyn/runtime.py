@@ -150,6 +150,11 @@ class Runtime:
             self.arm_requested=False
         if hasattr(peer,'attach'):peer.attach(self.j.db)
         self.source=Source(peer,{k:eid(k) for k in ROLES},policy,inputs,lambda:peer.t)
+        # Optional native EV metering is read-only and remains independent of
+        # the required plant/dispatch input set. Both bindings are optional as
+        # a pair so existing installs keep their settings during upgrade.
+        for role in ('ev_power','ev_energy'):
+            if role in getattr(peer,'ids',{}):self.source.ids[role]=eid(role)
         self.local=Local(self.j.db,self.source,seed)
         self.local.recorder_owned=True
         self.local.native=hasattr(peer,'record')
@@ -200,6 +205,7 @@ class Runtime:
         self.safety_heartbeat.start()
         self.online=False
         self.errors={}
+        self._health_armed_since=None
         self.count=0
         self.next=peer.t
         self.closed=False
@@ -414,7 +420,6 @@ class Runtime:
                 LOGGER.warning('operator_intent_persist_failed event=explicit_disarm')
         return self.ctrl.safe_now('runtime SAFE request')
     def gap(self,t):
-        self.peer.last=self.peer.previous=None
         self.missing=t if self.missing is None else min(t,self.missing)
         try:
             self.peer.gap(self.missing)
@@ -702,7 +707,6 @@ class Runtime:
         saved=copy.deepcopy((self.d,self.local.ev))
         prior=self.source.inputs
         native=self.local.native
-        if native:meter=self.peer.total,self.peer.pruned
         self.local.batch=True
         stage='begin'
         try:
@@ -748,7 +752,8 @@ class Runtime:
             if 'reminder' in self.d and t>=self.d['reminder'][0]+300:
                 stage='ev_reminder'
                 end,start=self.d.pop('reminder')
-                if self.local.ev.active and self.local.ev.start==start and self.d.get('over')!=end:
+                if (self.local.ev.active and self.local.ev.start==start and self.d.get('over')!=end and
+                        (not self.local.native or self.peer.ev_power_current_available)):
                     self.d['events'].append(dict(kind='beyond_plan',at=t,start=start,kwh=self.d.get('energy'),elapsed=t-start))
                     self.d['events']=self.d['events'][-32:]
                     self.d['over']=end
@@ -764,13 +769,12 @@ class Runtime:
             # Reporting/notification side effects occur only after the source
             # and EV meter transaction is durable. They can never authorize
             # dispatch, block SAFE, or roll back physical observations.
-            if hasattr(self.peer,'publish_ev'):
-                try:self.peer.publish_ev(self);self.errors.pop('ev_reporting',None)
-                except Exception:self.errors['ev_reporting']='unavailable'
-            notifier=getattr(self,'notifier',None)
-            if notifier is not None:
-                try:notifier.deliver(tuple(self.d.get('events',())),t);self.errors.pop('notifications',None)
+            events=tuple(self.d.get('events',()))
+            for notifier in (getattr(self,'notifier',None),getattr(self,'health_notifier',None)):
+                if notifier is None:continue
+                try:notifier.deliver(events,t);self.errors.pop('notifications',None)
                 except Exception:self.errors['notifications']='unavailable'
+            self._update_health_warnings(t)
             self.ctrl.mark_runtime_progress()
             # Prepare the physical Vo result thirty seconds before the next
             # five-minute Amber boundary. Price arrival later triggers Va from
@@ -797,7 +801,6 @@ class Runtime:
             self.local.ev.pending=None
             self.d['ac'].pop('candidate',None)
             if native:
-                self.peer.total,self.peer.pruned=meter
                 self.gap(t)
             self.errors['sample']='unavailable'
             # A preview is grounded in the last committed observation snapshot.
@@ -876,6 +879,62 @@ class Runtime:
         else:
             db.execute('RELEASE '+point)
             self.errors.pop(name,None)
+
+    def _update_health_warnings(self,t):
+        monitor=getattr(self,'health_warnings',None)
+        if monitor is None:return
+        try:
+            plant=self.source.observe()
+            signal=plant.signal
+            record=self.ctrl.last_decision_snapshot()
+            if (isinstance(record,dict) and record.get('read_only') is False and
+                    record.get('vo',{}).get('status')=='complete' and
+                    record.get('va',{}).get('status') in ('complete','ineligible') and
+                    record.get('slot_start') and record.get('completed_at')):
+                try:
+                    monitor.mark_vova_complete(stamp(record['slot_start']),stamp(record['completed_at']))
+                except (TypeError,ValueError,OverflowError):pass
+            expected_to_operate=bool(self.arm_requested and self.dispatch is not None and self.online and not self.closed)
+            if expected_to_operate:
+                if self._health_armed_since is None:self._health_armed_since=float(t)
+                last_success=monitor.last_vova_complete()
+                last=max(float(self._health_armed_since),float(last_success[1]) if last_success else 0.)
+            else:
+                self._health_armed_since=None
+                last=float(t)
+            readback=self.ctrl.readback_snapshot()
+            actual_mode=(readback.get('fields') or {}).get('mode')
+            verified_safe=bool(not self.ctrl.safety_pending and self.ctrl.reason=='SAFE_VERIFIED' and actual_mode=='self')
+            forced=actual_mode in {'buy','sell','grid'}
+            current_price=bool(signal.confirmed is True and not signal.fault and
+                signal.slot==int(t//300)*300 and signal.issued is not None and 0<=t-signal.issued<420)
+            reason=str(self.ctrl.reason or '')
+            try:reserve_recovery=reason=='reserve recovery' and self.j.latch() and self.ctrl.last_intended_target is not None
+            except sqlite3.Error:reserve_recovery=False
+            invalid_dispatch_authority=bool(not self.online or not self.ctrl.writer_owned or
+                not self.ctrl.armed or self.ctrl.safety_pending or not plant.remote or
+                plant.grid=='unknown' or not plant.healthy or not current_price)
+            conditions={
+                'arm_or_authority_loss':bool(self.arm_requested and
+                    (not self.online or not self.ctrl.writer_owned or
+                     (not self.ctrl.armed and not verified_safe and not self.ctrl.safety_pending))),
+                'forced_dispatch_during_authority_failure':bool(forced and invalid_dispatch_authority),
+                'command_readback_safe_or_release_failure':bool(self.ctrl.safety_pending or
+                    self.errors.get('release') or self.ctrl.last_dispatch_error),
+                'vo_va_not_completed':bool(expected_to_operate and t-last>=600),
+                'reserve_recovery_outstanding':bool(reserve_recovery),
+                'settings_or_persistence_failure':bool(self.persistence_fault or
+                    'settings' in self.errors or 'recorder' in self.errors),
+            }
+            events=monitor.update(conditions,t,{'forced_dispatch_during_authority_failure':60.})
+            for event in events:
+                LOGGER.warning('health_transition at_utc=%s category=%s active=%s',
+                    datetime.fromtimestamp(t,timezone.utc).isoformat(),event['category'],
+                    event['kind']=='health_warning')
+        except Exception as exc:
+            key=type(exc).__name__
+            if self.errors.get('health_warnings')!=key:
+                self.errors['health_warnings']=key
 
     def _arm_recovery_fingerprint(self,t):
         """Semantic state key: repeated identical invalid reports coalesce."""

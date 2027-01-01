@@ -335,7 +335,7 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertEqual(app.ctrl.dev.log,[])
         # Other fresh roles continue to enter the recorder independently.
         q=app.j.db.execute('SELECT home,ac,pv,soc,ev FROM telemetry_quality WHERE t=?',(BASE,)).fetchone()
-        self.assertEqual(q,(1,1,1,1,1))
+        self.assertEqual(q,(1,1,1,1,0))
 
     def test_stale_pv_forecast_is_used_consistently_by_preview_and_active_resolver(self):
         endpoint,app=self.make_app()

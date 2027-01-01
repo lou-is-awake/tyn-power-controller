@@ -1,40 +1,35 @@
 {
-  "project": "Rain Pass Sky Green",
+  "project": "TYN Power Controller",
   "display_name": "TYN Power Controller",
-  "version": "1.0.0",
-  "candidate_status": "Version 1.00 source release; not hardware commissioned",
+  "version": "1.0.1",
+  "candidate_status": "Version 1.01 offline source candidate; not hardware commissioned",
   "source_basis": {
-    "baseline_archive_name": "TYN_Power_Controller_1.0.0-rc.6_ev_interval_fix.zip",
-    "baseline_archive_sha256": "143bf4970411608fe07844eade14e14d7da1e1f692a9d72cbaf86319b7e30bb3",
-    "baseline_archive_sha256_verified": true
+    "repository": "https://github.com/lou-is-awake/tyn-power-controller",
+    "baseline_commit": "76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0"
   },
-  "change": "Preserve provider/price intervals while integrating EV power-time overlap; add durable fail-closed operator DISARM evidence across SQLite write failure; distinguish valid empty AC schedule from unavailable forecast data.; exact effective live EV lease integration, licence and documentation overlay; remove unapproved armed-only validated-settings restriction; invalidate old Vo precompute and schedule normal serial reevaluation",
-  "unchanged": [
-    "Vo/Va economic engine and user thresholds",
-    "executor, heartbeat, authority, SAFE device behavior and physical limits",
-    "native actuator bindings and app identity",
-    "RC5 dashboard and operator arm preference changes, except AC empty/unavailable label"
-  ],
+  "change": "Optional native EV power and cumulative energy meter bindings; deduplicated health warning transitions; migration documentation and regression tests; explicit entity or legacy notify service routing",
   "source_handling": {
-    "site_topic_in_package": false,
     "credentials_in_package": false,
-    "live_entity_or_hardware_ids_in_package": false,
-    "test_data": "synthetic only",
-    "site_specific_calibration_defaults_present": true
+    "site_entity_ids_in_package": false,
+    "hardware_ids_in_package": false,
+    "test_data": "synthetic only"
   },
   "verification": {
-    "focused_command": "python3 -B -m unittest test_forecast_provider test_native_qualification test_retained_arm_recovery test_dashboard_two_chart test_observe_preview_and_transactions test_dashboard_ingress_security (from tyn/)",
-    "focused_passed": 96,
-    "focused_skipped": 0,
-    "browser_command": "python3 -B run_browser_acceptance.py (synthetic loopback dashboard fixture)",
-    "browser_result": "Previous RC6 browser synthetic PASS; final armed-settings JS gate check passed; fresh Chromium render unavailable",
-    "full_suite_rerun": false,
-    "historical_replay": false,
-    "live_or_production_operations": false,
-    "hardware_or_device_commands": false,
-    "github_operations": false,
-    "final_package_passed": 108,
-    "final_package_includes": "96 focused tests and one Docker COPY/import/fake-startup packaging test"
+    "focused_command": "python3 -B -m unittest test_health_warnings test_native_ev_meter test_native_lifecycle test_forecast_provider test_native_qualification test_independent_safety test_ha_app.HAAppTests.test_notify_transport_supports_entity_and_legacy_service_targets test_ha_app.HAAppTests.test_health_notifications_are_independent_of_legacy_ev_owner test_ha_app.HAAppTests.test_health_and_ev_notifications_reuse_existing_target test_ha_app.HAAppTests.test_ev_meter_bindings_are_optional_but_require_a_pair -q (from tyn/)",
+    "focused_passed": 114,
+    "focused_skipped": 2,
+    "full_command": "python3 -B -m unittest discover -q (from tyn/)",
+    "full_passed": 323,
+    "full_skipped": 2,
+    "live_commissioning": false,
+    "production_operations": false,
+    "github_writes": false,
+    "app_entry_point_live_test": false,
+    "full_run": 325,
+    "full_failed": 0,
+    "missed_cycle_regression": "Retained arm intent and controller availability span price rollovers and verified SAFE/rearm; recovery requires a newer completed executor cycle; deliberate disarm resets grace.",
+    "focused_run": 116,
+    "notification_routing_test": "Fake Supervisor verified notify.send_message entity target and explicitly configured notify service path with title/message only; unsupported target kinds and non-notify targets rejected."
   },
-  "display_version": "Version 1.00"
+  "display_version": "Version 1.01"
 }

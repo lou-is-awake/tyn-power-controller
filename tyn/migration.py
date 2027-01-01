@@ -151,27 +151,6 @@ class Session:
     start:float=0.
     baseline:float|None=None
     last:float|None=None
-    def sample(self,i,t,total_kw,ac_kw,current,factor,voltage,reported,meter=None):
-        if self.last is not None and t<self.last:raise ValueError('out of order')
-        if self.last is not None and t-self.last>60:self.pending=None
-        self.last=t
-        if ac_kw is None and not self.active:
-            self.pending=None
-            return replace(i,ev_active=False,ev_candidate_since=0.,ev_detected_kw=0.)
-        residual=max(0.,num(total_kw)-(num(ac_kw) if ac_kw is not None else 0))
-        change=residual<5.5 if self.active else residual>5.5
-        if not change:self.pending=None
-        elif self.pending is None:self.pending=t
-        elif t-self.pending>=60:
-            self.active=not self.active
-            self.pending=None
-            if self.active:self.start=t;self.baseline=meter
-        v=voltage if voltage is not None and reported is not None and 180<=voltage<=270 and 0<=t-reported<180 else 240
-        f=factor if factor is not None and .9<=factor<=1 else .97
-        kw=round(min(7.3,num(current)*f*v/1000),3) if self.active else 0.
-        return replace(i,ev_active=self.active,ev_detected_kw=kw,ev_active_until=t+1800 if self.active else 0.,
-            ev_session_started_at=self.start,ev_session_energy_start_kwh=self.baseline,ev_meter_energy_kwh=meter,
-            ev_ac_available=ac_kw is not None,ev_ac_power_kw=ac_kw or 0.,ev_total_load_kw=total_kw,ev_candidate_since=0.)
 
 def learned(i,st,now,shade):
     reason='qualified'

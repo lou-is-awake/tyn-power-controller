@@ -1,4 +1,4 @@
-# Operation and troubleshooting — Version 1.00
+# Operation and troubleshooting — Version 1.01
 
 ## Read the dashboard
 
@@ -48,3 +48,7 @@ Keep observe-only while investigating. If the system was commissioned, use the r
 On first install or absent/corrupt persisted intent, the App is disarmed. Following a normal restart, the previous durable operator ARM/DISARM preference is retained. Saved ARM is only a request to re-evaluate: startup must establish verified SAFE and pass fresh authority, price, grid and device checks before applying commands. Old command/override authority is never replayed. Explicit DISARM persists independently using a fail-closed marker if SQLite cannot write; if both storage paths fail, the current process remains disarmed and reports a persistence fault, but persistence across a restart cannot be guaranteed.
 
 Validated settings are staged and explicitly applied without disarming the controller. A verified active profile normally has a dirty journal; this is not a pending SAFE release. Applying a valid draft preserves operator intent and the currently verified device profile, invalidates obsolete physical precompute and schedules the next ordinary serialized executor pass. Pending SAFE recovery and stale draft token checks remain.
+
+## Controller health warnings
+
+Version 1.01 records bounded health transitions from existing runtime state. Each category sends one warning when it becomes active and one recovery message when it clears; repeated samples do not repeat either message. The missed-cycle timer follows retained arm intent and controller availability across price rollovers and verified SAFE/re-arm transitions. Explicit disarm resets its grace; recovery requires a newer completed executor Vo/Va cycle. `health_notifications_enabled` controls these transitions and planned-EV overrun warnings independently of `legacy_notifications_retired`, which only covers legacy TYN EV start/stop messages. Configure `notify_target_kind: entity` for `notify.send_message` entity targets (the v1.00 behavior), or `service` for a legacy notify service alias from the HA service catalog; the latter calls only that configured `notify` service with title and message. The external app-running monitor remains responsible for detecting a stopped process. The release adds no HA entities or control gates.

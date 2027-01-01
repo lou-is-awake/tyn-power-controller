@@ -165,36 +165,13 @@ class Local:
             self.l[key]=update(old,tick,poll,shade,self.l['adaptive'],observation,assessment,t)
         self.save()
     def sample(self,ac,meter,voltage=None,reported=None,outside=None,issued=None,sustain=False):
-        t=self.s.clock()
-        d=self.d
-        i=self.s.inputs
-        old=self.ev.active
-        if meter is not None and num(meter)<0:raise ValueError('energy')
-        self.s.sample_session(self.ev,ac,voltage,reported,meter)
+        """Record AC phase and forecast windows; EV ownership is native-meter only."""
+        t=self.s.clock();d=self.d;i=self.s.inputs
         name=phase(d['ac'],t,ac,outside,issued,self.l['manual_heat'] and i.ac_heating_expected,
                    self.l['manual_cool'] and i.ac_cooling_expected)
-        self.s.inputs=replace(self.s.inputs,ac_observed_phase=name,meter_windows=windows(d['ac'],t,ac,sustain))
-        if self.ev.active!=old:
-            if self.ev.active:d.update(energy=0.,over=None,last_meter=meter)
-            else:d['end']=t
-        if (old or self.ev.active) and meter is not None:
-            if self.ev.baseline is None:self.ev.baseline=meter
-            prior=d.get('last_meter',self.ev.baseline)
-            if prior is None:prior=meter
-            if meter<prior:d['meter_gap']=True
-            d['energy']=round(d.get('energy',0)+max(0,meter-prior),9)
-            d['last_meter']=meter
-        def event(kind):
-            d['events'].append(dict(kind=kind,at=t,start=self.ev.start,kwh=d.get('energy'),elapsed=t-self.ev.start))
-            d['events']=d['events'][-32:]
-        if self.ev.active!=old:event('start' if self.ev.active else 'stop')
-        if self.ev.active and i.ev_plan_committed and i.ev_plan_end and t>=i.ev_plan_end+300 and d.get('over')!=i.ev_plan_end:
-            event('beyond_plan');d['over']=i.ev_plan_end
-        if ac is not None and not getattr(self,'native',False):
-            home=max(0,value(self.s.cache['load'],'W')/1000-self.s.inputs.ev_detected_kw)
-            self.db.execute('INSERT OR REPLACE INTO samples VALUES(?,?,?)',(t,home,ac))
+        self.s.inputs=replace(i,ac_observed_phase=name,meter_windows=windows(d['ac'],t,ac,sustain))
         self.save()
-        return False if getattr(self,"recorder_owned",False) else self.daily()
+        return False if getattr(self,'recorder_owned',False) else self.daily()
 
     def update_elevated(self,buckets,tick):
         """Apply the legacy appliance event detector to complete native samples."""

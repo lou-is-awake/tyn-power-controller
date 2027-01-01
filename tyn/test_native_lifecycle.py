@@ -6,8 +6,8 @@ import unittest,tempfile
 T=int(stamp('2026-12-04T12:00:00+11:00'))
 
 class Native(unittest.TestCase):
-    def setup_pair(self):
-        e,a=fixture(T)
+    def setup_pair(self,ev_meter=False):
+        e,a=fixture(T,ev_meter=ev_meter)
         self.addCleanup(a.stop)
         return e,a
     def drive(self,e,a):
@@ -29,15 +29,20 @@ class Native(unittest.TestCase):
         self.assertEqual(e.subscriptions,2)
         self.assertFalse(a.ctrl.armed)
     def test_from_native_ev(self):
-        e,a=self.setup_pair()
+        e,a=self.setup_pair(ev_meter=True)
         load=a.peer.ids['load']
         e.states[load]['state']='7000'
-        e.frames=[(T+x,None,None) for x in range(15,106,15)]
+        e.states[a.peer.ids['ev_power']]=dict(row(T,6693,'W'),entity_id=a.peer.ids['ev_power'])
+        e.states[a.peer.ids['ev_energy']]=dict(row(T,100,'kWh'),entity_id=a.peer.ids['ev_energy'])
+        e.frames=[(T+x,None,None) for x in range(15,75,15)]
+        total=100+6.693*60/3600
+        e.frames.append((T+75,a.peer.ids['ev_energy'],dict(row(T+75,total,'kWh'),entity_id=a.peer.ids['ev_energy'])))
+        e.frames.extend((T+x,None,None) for x in range(90,106,15))
         self.drive(e,a)
         h,p=a.j.db.execute('SELECT home,ev FROM telemetry WHERE t=?',(T+75,)).fetchone()
         self.assertAlmostEqual(p,6.693)
         self.assertAlmostEqual(h,.307)
-        self.assertAlmostEqual(a.d['energy'],6.693*45/3600,8)
+        self.assertAlmostEqual(a.d['energy'],6.693*60/3600,8)
     def test_raw_stats(self):
         e,a=self.setup_pair()
         for x in range(15,316,15):
@@ -91,21 +96,20 @@ class Native(unittest.TestCase):
         e.frames=[(T+15,a.peer.ids['ac'],None),(T+30,None,None)]
         self.drive(e,a)
         self.assertNotIn('sample',a.errors)
-        self.assertIsNone(a.j.db.execute('SELECT home FROM telemetry WHERE t=?',(T+15,)).fetchone()[0])
-        self.assertEqual(a.j.db.execute('SELECT home,ac FROM telemetry_quality WHERE t=?',(T+15,)).fetchone(),(0,0))
+        self.assertAlmostEqual(a.j.db.execute('SELECT home FROM telemetry WHERE t=?',(T+15,)).fetchone()[0],1.2)
+        self.assertEqual(a.j.db.execute('SELECT home,ac FROM telemetry_quality WHERE t=?',(T+15,)).fetchone(),(1,0))
 
     def test_ev_meter_observation_is_independent_of_battery_soc(self):
-        e,a=self.setup_pair()
+        e,a=self.setup_pair(ev_meter=True)
         self.drive(e,a)
         at=a.peer.t
-        for role,state,unit in (('load','1200','W'),('ac','0.0','kW')):
-            a.source.cache[role]={'state':state,'last_updated':iso(at),'last_reported':iso(at),
-                'attributes':{'unit_of_measurement':unit}}
+        a.source.cache['ev_power']=row(at,6.0,'kW')
+        a.source.cache['ev_energy']=row(at,20.0,'kWh')
         a.source.cache['soc']={}
         before=a.source.inputs
-        a.source.sample_session(a.local.ev,0.0,230.0,False,None)
+        a.peer._native_ev_observation(a,a.source.cache)
         self.assertIsNot(a.source.inputs,before)
-        self.assertIsNotNone(a.source.inputs.ev_total_load_kw)
+        self.assertTrue(a.source.inputs.ev_active)
         self.assertFalse(a.ctrl.armed)
         self.assertEqual(a.ctrl.dev.log,[])
     def test_endpoint_gate(self):

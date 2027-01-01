@@ -1,6 +1,6 @@
-# Setup and first start — Version 1.00
+# Setup and first start — Version 1.01
 
-> **As-is, site-specific reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Tested only in the original installation; others should inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
 ## Before installation
 
@@ -14,9 +14,9 @@ Before changing an existing installation, back up Home Assistant configuration a
 
 Configure upstream integrations independently, then map their Home Assistant entities. The documented combination expects:
 
-- Sigenergy plant telemetry exposed in Home Assistant, including SOC, plant/grid state, alarms, EMS authority, load and PV roles.
+- Operator-configured plant telemetry exposed in Home Assistant, including SOC, plant/grid state, alarms, authority, load and PV roles.
 - Confirmed Amber import and feed-in price entities with coherent same-interval attributes.
-- Solcast forecast entities and the configured estimate field.
+- configured PV forecast provider forecast entities and the configured estimate field.
 - A BOM weather entity.
 
 These are entity-source expectations, not a bundled integration or general compatibility certification. `BINDINGS.md` lists each role, required domain, unit/value expectations, and whether it is optional. Optional fallback weather and environment roles may be omitted. Do not substitute guessed or similarly named entities.
@@ -31,11 +31,13 @@ The App configuration schema includes nine options:
 | `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
 | `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
 | `profile_seed` | `"{}"` | JSON string for optional validated profile import |
-| `ev_reporting_enabled` | `false` | Optional EV reporting; leave off initially |
+| `ev_reporting_enabled` | `false` | Retained for v1 configuration compatibility; Version 1.01 does not publish the duplicate TYN EV sensor |
 | `legacy_notifications_retired` | `false` | Notification migration guard |
+| `health_notifications_enabled` | `true` | Independent health and planned-EV overrun notifications |
 | `notify_service` | `""` | Optional HA notification service name |
+| `notify_target_kind` | `entity` | `entity` for a native `notify.*` entity (uses `notify.send_message`); `service` for a legacy service alias such as `notify.example_mobile` |
 
-For initial startup, provide all 22 required native roles. Six optional roles are `fallback`, `dew`, `humidity`, `room`, `battery_power`, and `grid_power`. The last two are optional in the runtime map; `grid_power` is for charts only. Keep control and legacy maps `{}` for a clean, observe-only install. Do not enable EV reporting or notifications during first start.
+For initial startup, provide all 22 required native roles. Eight optional roles are `fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, and `ev_energy`. EV power and cumulative energy must be supplied together; grid power is for charts only. Keep control and legacy maps `{}` for a clean, observe-only install. Health notifications use their own option and the configured `notify_service`; they do not retire or replace the independent native EV start/stop notification owner. Keep `notify_target_kind: entity` for the v1.00 default. Set it to `service` only when the configured alias is an item in HA's notify service catalog rather than a `notify.*` entity. The service path is restricted to the configured `notify` alias and receives only `title` and `message`.
 
 Examples in `native_bindings.example.json` use placeholders. Replace them with actual entity IDs after inspection. Do not commit real IDs or site-specific profile data.
 
@@ -62,3 +64,8 @@ The seed must contain exactly the schema shown in `PROFILE_SEED.example.json`: `
 
 Use the exact 24 helper means only when the existing Recorder automation trace proves a complete aligned seven-day window and the helper values equal that trace’s result. Convert stored W values to kW without rounding beyond the existing profile precision. Paste the object in `profile_seed`; leave all other migrated options alone. On first valid application, TYN atomically writes only `profile_kw`, `profile_window_end`, `profile_as_of`, and a digest/provenance receipt to its own `/data` state. Existing policy preferences, adaptive state, EV settings and current session fields are retained. Restart with the same field is idempotent; a different second seed or a seed replacing an already dated profile is rejected. After the receipt is confirmed in the App log/dashboard and the profile is marked complete, clear `profile_seed` back to `{}` in Configuration; the stored receipt and profile remain. Invalid, partial, misaligned, stale, future, or non-finite seeds do not silently fall back to a sample profile.
 
+
+
+## Version 1.01 upgrade
+
+Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The new native EV meter bindings are optional and are not added automatically; configure `ev_power` and `ev_energy` together only when a native meter is available. Existing external EV meter/session/notification automations remain independently owned.

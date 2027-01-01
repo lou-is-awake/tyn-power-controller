@@ -11,7 +11,7 @@ from dashboard import make_server
 from host import Policy, migrate as migrate_policy
 from forecaster import ForecastInputs
 from migration import import_local,load_startup_migration,local_timestamp
-from notifications import Notifier
+from notifications import Notifier,HealthWarnings
 
 INPUT_KEYS = set(REQUIRED_NATIVE)
 CONTROL_KEYS = {'mode','export','pcs','charge','discharge','backup'}
@@ -55,10 +55,15 @@ def parse_options(options):
         validate_profile_seed(profile_seed)
     ev_reporting=options.get('ev_reporting_enabled',False)
     legacy_retired=options.get('legacy_notifications_retired',False)
+    health_notifications=options.get('health_notifications_enabled',True)
     notify_service=options.get('notify_service','')
-    if type(ev_reporting) is not bool or type(legacy_retired) is not bool:
+    notify_target_kind=options.get('notify_target_kind','entity')
+    if (type(ev_reporting) is not bool or type(legacy_retired) is not bool or
+            type(health_notifications) is not bool):
         raise ValueError('reporting options must be booleans')
     if not isinstance(notify_service,str):raise ValueError('notify_service')
+    if not isinstance(notify_target_kind,str) or notify_target_kind not in {'entity','service'}:
+        raise ValueError('notify_target_kind must be entity or service')
     if notify_service and not __import__('re').fullmatch(r'notify\.[a-z0-9_]+',notify_service):
         raise ValueError('notify_service must be one notify service alias')
     if legacy_retired and not notify_service:raise ValueError('notify_service required after legacy notifications are retired')
@@ -89,7 +94,7 @@ def parse_options(options):
             raise ValueError('control targets cannot overlap provider inputs except backup readback')
     if (ev_reporting or legacy_retired) and not enabled:
         raise PermissionError('reporting requires verified commissioning handover')
-    return native, control if enabled else {}, enabled, legacy, ev_reporting, legacy_retired, notify_service
+    return native, control if enabled else {}, enabled, legacy, ev_reporting, legacy_retired, health_notifications, notify_service, notify_target_kind
 
 def dispatch_settings():
     return DispatchSettings(**DEFAULTS)
@@ -110,7 +115,7 @@ def fresh_start_seed():
         'profile_kw':(0.0,)*24, 'profile_as_of':None, 'profile_window_end':0.0,
         'shade':False, 'adaptive':False, 'raw':{}, 'shaded':{}, 'observation':{},
         # Existing dashboard defaults only; these are settings, not learned
-        # measurements. EV reporting/planning remains gated until commissioned.
+        # measurements. EV planning remains available without a meter.
         'charger_a':26.0, 'factor':.97, 'active':False, 'meter_baseline':0.0,
         'continuation':'', 'phase':'Off', 'sustain':False,
         'elevated_event':import_state({}),
@@ -133,7 +138,7 @@ def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=N
     performs and verifies SAFE before exposing manual arming.
     """
     from transport import _connect
-    native, controls, enabled, legacy, ev_reporting, legacy_retired, notify_service=parse_options(options)
+    native, controls, enabled, legacy, ev_reporting, legacy_retired, health_notifications, notify_service, notify_target_kind=parse_options(options)
     all_inputs=tuple(native.values())
     connect=ws or _connect
     read_client=Supervisor({},all_inputs,http=http,ws=connect,token=token,write_enabled=False)
@@ -211,7 +216,12 @@ def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=N
     # service methods; the runtime's HA gateway remains command-only.
     app.device=control_client if control_client else None
     app.ev_reporting_enabled=bool(enabled and ev_reporting)
-    app.notifier=Notifier(app.j.db,app.device,notify_service,bool(enabled and legacy_retired)) if legacy_retired else None
+    app.notifier=(Notifier(app.j.db,app.device,notify_service,True,kinds={'start','stop'},target_kind=notify_target_kind)
+        if enabled and legacy_retired and notify_service else None)
+    app.health_notifier=(Notifier(app.j.db,app.device,notify_service,True,
+        kinds={'beyond_plan','health_warning','health_recovery'},target_kind=notify_target_kind)
+        if enabled and health_notifications and notify_service else None)
+    app.health_warnings=HealthWarnings(app.j.db,app.health_notifier)
     profile_seed=options.get('profile_seed','{}')
     if profile_seed.strip() not in ('','{}'):
         # The Local method changes only profile fields and its one-time receipt;
@@ -221,7 +231,7 @@ def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=N
         except BaseException:
             app.stop()
             raise
-    app.dashboard_name='TYN Power Controller · Rain Pass Sky Green · '+('commissioning' if enabled else 'observe-only')
+    app.dashboard_name='TYN Power Controller · '+('commissioning' if enabled else 'observe-only')
     return app
 
 def _load_options(path='/data/options.json'):

@@ -1,4 +1,4 @@
-# TYN Power Controller documentation — Version 1.00
+# TYN Power Controller documentation — Version 1.01
 
 This guide describes the TYN Power Controller Home Assistant Supervisor App. It starts manually in observe-only mode and disarmed. Control is a separate, human-approved ownership handover.
 
@@ -21,8 +21,7 @@ Only the configured Home Assistant entity contract is in scope. A successful con
 
 ## Candidate and historical evidence
 
-Version 1.00 is assembled from the independently verified candidate and a narrowly corrected EV lease boundary. The targeted suite passed 96 offline tests; prior production observations are separate and do not establish broad hardware qualification. No live commissioning of this exact package is asserted. See [release notes](RELEASE_NOTES.md).
+Version 1.01 is based on the exact public Version 1.00 baseline and implements the scoped EV meter and health warning maintenance fixes. The candidate regression suite is documented in `RELEASE_TEST_SUMMARY.md`; synthetic offline tests do not establish broad hardware qualification. No live commissioning of this exact package is asserted. See [release notes](RELEASE_NOTES.md).
 
-Final assembled Version 1.00: 96 targeted tests plus one Docker COPY/import and fake-startup packaging test passed (97 total).
 
-Final revision: validated settings Apply works while armed, including normal owned journal state. The API preserves authority and does not write actuators directly; the next normal runtime pass re-evaluates. Stale tokens, pending SAFE recovery and offline state remain blocked. 108 focused/dashboard/packaging tests passed, plus an independent JavaScript gate check. A new full browser rendering test could not run because Chromium is unavailable in the review environment. Earlier RC6 screenshots are historical synthetic evidence, not this updated UI.
+Version 1.01 offline verification: 116 focused tests ran (114 passed, 2 skipped); full discovery ran 325 tests (323 passed, 2 skipped). See `RELEASE_TEST_SUMMARY.md` for focused coverage and live-testing limits.

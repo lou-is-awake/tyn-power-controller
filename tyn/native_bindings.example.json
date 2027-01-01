@@ -9,6 +9,8 @@
   "cycle_meter": "sensor.replace_with_cycle_meter",
   "dew": "sensor.replace_with_dew",
   "ems": "sensor.replace_with_ems",
+  "ev_energy": "sensor.replace_with_ev_energy",
+  "ev_power": "sensor.replace_with_ev_power",
   "fallback": "weather.replace_with_fallback",
   "field": "select.replace_with_field",
   "fit": "sensor.replace_with_fit",

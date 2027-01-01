@@ -109,7 +109,7 @@ class ForecastProviderTests(unittest.TestCase):
         self.assertEqual(s['slots'][0]['duration_hours'],.25)
         # An active detection supersedes the committed planned EV, it is not summed.
         active=inputs(ac_cooling_expected=True,ac_intervals=((SLOT,SLOT+900,2.,'cooling'),),
-            ev_active=True,ev_detected_kw=3.,ev_plan_committed=True,
+            ev_active=True,ev_power_kw=3.,ev_plan_committed=True,
             ev_plan_start=SLOT,ev_plan_end=SLOT+900,ev_plan_kw=3.,
             elevated_loads=(('heat-water',SLOT,SLOT+900,.7),))
         self.assertAlmostEqual(self.snapshot(active)['slots'][0]['load_ac_kw'],6.1)
@@ -138,7 +138,7 @@ class ForecastProviderTests(unittest.TestCase):
         i=inputs(observed_at=observed,observation_valid_until=observed+120,
             ev_plan_committed=True,ev_plan_start=SLOT,ev_plan_end=SLOT+300,
             ev_plan_kw=6.,ev_plan_expires_at=SLOT+1800,
-            ev_active=True,ev_active_until=observed+900,ev_detected_kw=6.)
+            ev_active=True,ev_active_until=observed+900,ev_power_kw=6.)
         snap=ForecastProvider(i,clock=lambda:observed+1).snapshot(SLOT)
         ev_kwh=sum(max(0.,x['load_ac_kw']-.4)*x['duration_hours'] for x in snap['slots'])
         self.assertAlmostEqual(ev_kwh,2.0,places=7)
@@ -149,7 +149,7 @@ class ForecastProviderTests(unittest.TestCase):
         self.assertAlmostEqual(after[0]['load_ac_kw'],4.0,places=7)
 
     def test_unplanned_detected_ev_session_remains_supported(self):
-        i=inputs(ev_active=True,ev_active_until=SLOT+1200,ev_detected_kw=6.)
+        i=inputs(ev_active=True,ev_active_until=SLOT+1200,ev_power_kw=6.)
         snap=self.snapshot(i)
         ev_kwh=sum(max(0.,x['load_ac_kw']-.4)*x['duration_hours'] for x in snap['slots'])
         self.assertAlmostEqual(ev_kwh,2.0,places=7)
@@ -161,7 +161,7 @@ class ForecastProviderTests(unittest.TestCase):
             with self.subTest(active=active):
                 observed=SLOT+10.25
                 i=inputs(observed_at=observed,observation_valid_until=observed+120,
-                    ev_active=active,ev_active_until=SLOT+1800,ev_detected_kw=6.0 if active else 0.0,
+                    ev_active=active,ev_active_until=SLOT+1800,ev_power_kw=6.0 if active else 0.0,
                     import_price_intervals=prices,export_price_intervals=prices)
                 snap=ForecastProvider(i,clock=lambda:SLOT+15).snapshot(SLOT)
                 first=snap['slots'][0]
@@ -180,7 +180,7 @@ class ForecastProviderTests(unittest.TestCase):
         observed=SLOT+299
         prices=((SLOT,SLOT+300,.30),(SLOT+300,SLOT+1800,.25),(SLOT+1800,SLOT+3600,.25))
         i=inputs(observed_at=observed,observation_valid_until=observed+120,
-                 ev_active=True,ev_active_until=0,ev_detected_kw=6.,
+                 ev_active=True,ev_active_until=0,ev_power_kw=6.,
                  import_price_intervals=prices,export_price_intervals=prices)
         snap=ForecastProvider(i,clock=lambda:observed+1).snapshot(SLOT)
         self.assertEqual(snap['slots'][0]['duration_hours'],300/3600)
@@ -191,7 +191,7 @@ class ForecastProviderTests(unittest.TestCase):
         observed=SLOT+299
         prices=((SLOT,SLOT+300,.30),(SLOT+300,SLOT+1800,.25),(SLOT+1800,SLOT+3600,.25))
         i=inputs(observed_at=observed,observation_valid_until=observed+120,
-                 ev_active=True,ev_active_until=observed+1950,ev_detected_kw=6.,
+                 ev_active=True,ev_active_until=observed+1950,ev_power_kw=6.,
                  import_price_intervals=prices,export_price_intervals=prices)
         snap=ForecastProvider(i,clock=lambda:observed+1).snapshot(SLOT)
         self.assertEqual(snap['slots'][0]['duration_hours'],300/3600)
@@ -305,16 +305,12 @@ class ForecastProviderTests(unittest.TestCase):
         next_ob=dict(ob,t=next_tick-300)
         self.assertEqual(screen(src,next_tick,old_poll,next_ob,stats2,'Remote EMS')['reason'],'usable')
 
-    def test_ev_detection_uses_residual_and_60_second_state(self):
-        i=inputs(ev_total_load_kw=8.,ev_ac_power_kw=2.,ev_ac_available=True,
-            ev_candidate_since=SLOT-60,ev_detected_kw=6.)
-        s=self.snapshot(i)
-        self.assertTrue(s['forecast_metadata']['ev_detection_stable'])
-        self.assertEqual(s['forecast_metadata']['ev_notification_event'],'session_started')
-        self.assertAlmostEqual(s['slots'][0]['load_ac_kw'],6.4)
-        # When AC telemetry is unavailable, the legacy detector falls back to total load.
-        i=inputs(ev_total_load_kw=6.,ev_ac_available=False,ev_candidate_since=SLOT-60)
-        self.assertTrue(self.snapshot(i)['forecast_metadata']['ev_detection_stable'])
+    def test_ev_forecast_has_no_load_minus_ac_detector_fallback(self):
+        i=inputs(ev_active=False,ev_power_kw=0.)
+        snap=self.snapshot(i)
+        self.assertEqual(snap['forecast_metadata']['ev_plan_status'],'expired_or_idle')
+        self.assertNotIn('ev_detection_stable',snap['forecast_metadata'])
+        self.assertNotIn('ev_notification_event',snap['forecast_metadata'])
 
     def test_settings_migration_is_empty_and_user_confirmed(self):
         result=migrate_forecast_settings({'timezone_name':'Australia/Sydney','ac_cutoff_hour':7,'ac_cutoff_minute':30},source_schema=0)

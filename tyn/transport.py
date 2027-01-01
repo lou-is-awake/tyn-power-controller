@@ -55,23 +55,24 @@ class Supervisor:
             return obj
         finally: conn.close()
     def state(self,eid): return self._request('GET','/states/'+eid,None)
-    def publish_ev(self,topic,payload,*,retain):
-        """Publish only the two fixed app-owned EV reporting topics."""
-        if not self.write_enabled:raise PermissionError('observe-only')
-        if topic not in {'homeassistant/sensor/tyn_ev_power/config',
-                         'homeassistant/sensor/tyn_ev_energy/config',
-                         'tyn/ev/state'} or type(retain) is not bool:
-            raise PermissionError('EV reporting topic')
-        if not isinstance(payload,str) or len(payload)>2048:raise ValueError('EV payload')
-        return self._service('mqtt','publish',{'topic':topic,'payload':payload,'qos':1,'retain':retain})
-    def notify(self,service,title,message):
-        """Deliver one text event to one explicitly configured notify target."""
+    def notify(self,service,title,message,target_kind='entity'):
+        """Deliver only through an explicitly configured HA notify target."""
         if not self.write_enabled:raise PermissionError('observe-only')
         if not isinstance(service,str) or not re.fullmatch(r'notify\.[a-z0-9_]+',service):
             raise PermissionError('notification target')
+        if target_kind=='entity':
+            path_service='send_message'
+            data={'entity_id':service,'title':title,'message':message}
+        elif target_kind=='service':
+            # Legacy notify platforms (for example mobile_app) are services,
+            # not entities. Restrict the domain and service to this one alias.
+            path_service=service.removeprefix('notify.')
+            data={'title':title,'message':message}
+        else:
+            raise PermissionError('notification target kind')
         if not isinstance(title,str) or not isinstance(message,str) or len(message)>500:
             raise ValueError('notification payload')
-        return self._service('notify','send_message',{'entity_id':service,'title':title,'message':message})
+        return self._service('notify',path_service,data)
     def _service(self,domain,service,data):
         conn=self._http('supervisor',80,timeout=4)
         try:

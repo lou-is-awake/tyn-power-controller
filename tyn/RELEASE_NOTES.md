@@ -1,15 +1,12 @@
-# TYN Power Controller — Version 1.00
+# TYN Power Controller — Version 1.01
 
-**Public source release; not a claim of hardware commissioning or broad compatibility.**
+Maintenance release based on public GitHub commit `76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0`.
 
-- Dashboard: synchronized market/energy charts, valid zero versus missing, stable Q1–Q4 disclosure and clearer status. Validated settings Apply works while armed without changing authority or directly writing actuators; the next normal runtime pass re-evaluates.
-- EV: exact plan and effective live-session lease power-time overlap without splitting confirmed price intervals; no planned continuation without fresh evidence.
-- Restart: durable operator ARM/DISARM intent; SAFE and fresh checks required; no stale authorization. Fail-closed DISARM marker.
-- Engine, executor, heartbeat, bridge, native I/O and physical limits unchanged from RC4.
-- GPL-3.0-only, developer attribution, dependency notices, setup and adaptation guides.
+- EV live measurement uses the configured native HA power and cumulative energy pair. Power accepts W/kW, energy accepts Wh/kWh. No duplicate detector or internal EV energy integration remains in the native measurement path.
+- Valid unchanged states and genuine zero are preserved; unavailable values and meter resets remain unavailable/gaps. Restart restores the native EV session baseline from app-owned state.
+- EV planning, SOC/duration calibration, committed future load, AC forecasts, and household forecasts remain. Measured total load is decomposed once, and live/planned EV contributions overlap without double counting. Meter bindings remain optional for upgrade compatibility.
+- Health warnings are deduplicated and cleared on recovery from existing runtime state. They reuse configured notifications, add no control gates or HA entities, and do not replace the separate external app-running monitor.
+- `notify_target_kind: entity` preserves v1.00 behavior through `notify.send_message`; set it to `service` for a legacy `notify.*` service alias. The service call is restricted to that configured notify alias and sends only title/message.
+- GPL-3.0-only is retained. No backend history-retention redesign or unrelated dashboard/economic/control change is included.
 
-## Verification
-
-108 focused dashboard, runtime and packaging tests passed, including the exact EV lease endpoint regressions, restart intent and fail-closed disarm, armed settings Apply, stale draft token rejection and pending SAFE recovery. A separate JavaScript gate check passed. Earlier RC6 desktop and mobile rendering checks were synthetic; a new complete browser render was not run after the armed-settings change. No full-suite rerun, historical economic replay or hardware commissioning is claimed.
-
-See [release test summary](RELEASE_TEST_SUMMARY.md) for historical test coverage. Site-specific reference implementation, with no support or compatibility guarantee.
+No production Home Assistant changes, installs, live commissioning, or GitHub writes were performed.
