@@ -1,4 +1,4 @@
-# Setup and first start — Version 1.1.0
+# Setup and first start — Version 1.1.1
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
@@ -19,7 +19,7 @@ Configure upstream integrations independently, then map their Home Assistant ent
 - Solcast forecast entities and the selected `estimate` field.
 - A BOM weather entity.
 
-This release uses Australia/Sydney for local display, schedule and day-boundary behavior. There is no install-time time-zone option. `ForecastSettings.timezone_name` is a source-level setting with an Australia/Sydney default; changing that field alone does not change all fixed Sydney consumers. These are entity-source expectations, not a bundled integration or general compatibility certification. `BINDINGS.md` lists each role, required domain, unit/value expectations, and whether it is optional. Optional fallback weather and environment roles may be omitted. Do not substitute guessed or similarly named entities.
+This release uses Australia/Sydney for local display, schedule and day-boundary behavior. There is no install-time time-zone option. Dashboard labels omit timezone suffixes; EV start values retain their underlying ISO offsets. `ForecastSettings.timezone_name` is a source-level setting with an Australia/Sydney default; changing that field alone does not change all fixed Sydney consumers. These are entity-source expectations, not a bundled integration or general compatibility certification. `BINDINGS.md` lists each role, required domain, unit/value expectations, and whether it is optional. Optional fallback weather and environment roles may be omitted. Do not substitute guessed or similarly named entities.
 
 The App configuration schema includes twelve options:
 
@@ -31,7 +31,7 @@ The App configuration schema includes twelve options:
 | `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
 | `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
 | `profile_seed` | `"{}"` | JSON string for optional validated profile import |
-| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.1.0 does not publish a TYN EV sensor |
+| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.1.1 does not publish a TYN EV sensor |
 | `legacy_notifications_retired` | `false` | Notification migration guard |
 | `health_notifications_enabled` | `true` | Independent health and planned-EV overrun notifications |
 | `health_fault_reminder_minutes` | `30` | Persistent health warning repeat interval (30–1440 minutes); existing installations use 30 if omitted. |
@@ -81,8 +81,8 @@ Use the exact 24 helper means only when the existing Recorder automation trace p
 
 ## Upgrade from a preceding release
 
-Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The optional native EV meter bindings are not inserted automatically into an existing `native_bindings` object; configure `ev_power` and `ev_energy` together only when established upstream meter entities are available. Existing external EV meter/session/notification automations remain independently owned. `soc_liveness` is also optional and is not added automatically. First-run and restart ARM intent remains durable; saved ARM is re-evaluated through SAFE and current authority checks rather than replaying an old command.
+Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The editable curtailment threshold defaults to $0.01/kWh for older settings records and is saved through the dashboard Settings draft/apply workflow. The optional native EV meter bindings are not inserted automatically into an existing `native_bindings` object; configure `ev_power` and `ev_energy` together only when established upstream meter entities are available. Existing external EV meter/session/notification automations remain independently owned. `soc_liveness` is also optional and is not added automatically. First-run and restart ARM intent remains durable; saved ARM is re-evaluated through SAFE and current authority checks rather than replaying an old command.
 
 Seven new recurring EV forecast rows are prefilled at 21:00 Sydney local for two hours but are all disabled, including on upgrade. A user must enable the desired days, stage the schedule and Apply it. Disabling a day preserves its saved time and duration. Existing one-off plans, calibration and learned profiles are retained. No charger commands, new entity bindings or re-commissioning are introduced by this preference.
 
-Version 1.1.0 introduces no new required entity bindings or commissioning step. The existing optional persistent-fault reminder interval defaults to 30 minutes for existing installs. Existing ownership and restart authority checks remain in place. Confirm the configured source sensors have Recorder history and hourly power statistics; an App restart does not require re-seeding a valid prior profile.
+Version 1.1.1 introduces no new required entity bindings or commissioning step. The existing optional persistent-fault reminder interval defaults to 30 minutes for existing installs. Existing ownership and restart authority checks remain in place. Confirm the configured source sensors have Recorder history and hourly power statistics; an App restart does not require re-seeding a valid prior profile.

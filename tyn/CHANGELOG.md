@@ -1,5 +1,13 @@
 # Changelog
 
+## Version 1.1.1 — development feedback iteration
+
+- Expose the ordinary-export curtailment threshold (AUD/kWh, $0.01 increments) in Settings; persist on Apply and show the active value in Controls. Requalify prior automatic authority safely without changing operator ARM intent.
+- Hide internal setting revision numbers from the user-facing review, confirmation and diagnostics; retain optimistic concurrency.
+- Present all dashboard timestamps in local time without timezone labels and remove the redundant Up Next overview banner. Preserve underlying schedule and timestamp offsets.
+- Expand operational logging in observer and ARM modes, distinguishing same-slot advisory and executor outcomes and reporting meaningful Vo/Va evidence, cached readback, heartbeat outcome and parked DISARM status. Keep diagnostic output bounded and off the controller's I/O path.
+- Development acceptance remains pending; do not treat an offline source candidate as a stable public release.
+
 ## Version 1.1.0 — observer mode, recurring EV forecast and dashboard
 
 - After verified final SAFE release, DISARM keeps the app observing, collecting data and calculating advisory Vo/Va, while stopping actuator executor and independent heartbeat activity. Independent authority rejection protects against an accidentally invoked entry point. Normal HA App Stop stops the process.

@@ -7,6 +7,12 @@ process.stdin.on('end',()=>{
   const match=html.match(/<script>([\s\S]*)<\/script>/);
   if(!match)throw new Error('dashboard script missing');
   const script=match[1];new Function(script);
+  const timeSource=script.slice(script.indexOf('function sydneyTime'),script.indexOf('function period('));
+  const local=new Function(timeSource+';return {sydneyTime,displayText}')();
+  const summer='2027-01-02T00:00:00Z',winter='2027-07-02T00:00:00+00:00';
+  if(!local.sydneyTime(summer).includes('11:00:00')||!local.sydneyTime(winter).includes('10:00:00')||
+     local.displayText('Stored '+summer)!=='Stored '+local.sydneyTime(summer)||
+     /AEDT|AEST|UTC/.test(local.sydneyTime(summer)))throw new Error('timestamps not rendered in local time');
   const source=script.slice(script.indexOf('function chart('),script.indexOf('function fmtPrice('));
   const nodes={};
   global.document={getElementById(id){return nodes[id]||(nodes[id]={clientWidth:960,style:{},setAttribute(){},innerHTML:''})}};
@@ -73,7 +79,7 @@ process.stdin.on('end',()=>{
   const controlsSource=script.slice(script.indexOf('function buildControls('),script.indexOf('function buildSettings('));
   const controlsNodes={};const ce=id=>controlsNodes[id]||(controlsNodes[id]={innerHTML:'',textContent:''});
   const renderControls=new Function('el','txt','row','join','count','pending','observed','human','time','button','all',controlsSource+';return buildControls')(ce,(id,v)=>ce(id).textContent=v,(label,v)=>`<div class="row">${label}: ${v}</div>`,(...x)=>x.filter(Boolean).join(' · '),Number.isFinite,()=>false,()=> 'Historical readback',String,String,()=>'<button></button>',()=>[]);
-  renderControls({mode:'commissioning',controller:{arm_requested:false,release_complete:true},manual:{mode:'auto'},execution:{stage:'safe_verified'},settings:{active:{glide_enabled:true,reserve_blocks:[],sell_cutoff_percent:35,spike_threshold:.05,negative_import_threshold:0}},battery:{}});
-  if(!controlsNodes['active-settings'].innerHTML.includes('<div class="row">Normal sell cutoff: 35%</div>')||controlsNodes['active-settings'].textContent||!controlsNodes['control-status'].textContent.includes('Observer only'))throw new Error('active controls readbacks or observer status rendered incorrectly');
+  renderControls({mode:'commissioning',controller:{arm_requested:false,release_complete:true},manual:{mode:'auto'},execution:{stage:'safe_verified'},settings:{active:{glide_enabled:true,reserve_blocks:[],sell_cutoff_percent:35,spike_threshold:.05,negative_import_threshold:0,curtailment_threshold:.03}},battery:{}});
+  if(!controlsNodes['active-settings'].innerHTML.includes('<div class="row">Normal sell cutoff: 35%</div>')||!controlsNodes['active-settings'].innerHTML.includes('Curtailment threshold: $0.03/kWh')||controlsNodes['active-settings'].textContent||!controlsNodes['control-status'].textContent.includes('Observer only'))throw new Error('active controls readbacks or observer status rendered incorrectly');
   process.stdout.write('PASS: partial chart bins and zero, reserve anchor, stable-key edit restore, staged canonical values, and refresh discard.\n');
 });

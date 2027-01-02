@@ -1,14 +1,14 @@
 {
   "project": "TYN Power Controller",
   "display_name": "TYN Power Controller",
-  "version": "1.1.0",
-  "display_version": "Version 1.1.0",
-  "candidate_status": "Private source candidate, qualified offline; rendered acceptance and explicit release/deployment approval pending.",
+  "version": "1.1.1",
+  "display_version": "Version 1.1.1",
+  "candidate_status": "Development feedback source candidate, qualified offline; actual rendered acceptance and explicit promotion/deployment remain pending.",
   "source_basis": {
     "repository": "https://github.com/lou-is-awake/tyn-power-controller",
-    "baseline_commit": "13fbc63fd3bcf3f75622eb92c8c69d2ac4c41ec8"
+    "baseline_commit": "6024225c70216895edb413641d8d99c66a691351"
   },
-  "change": "Completed DISARM observer mode; independent executor/heartbeat authority guards and manual transition/expiry race corrections; opt-in recurring EV forecast with durable draft/apply, calibrated power and Q4 coverage qualification; dashboard controls/readbacks, distinct settings, EV and AC forms; read-only held-PV-zero chart reconstruction; full SemVer display.",
+  "change": "Retains 1.1.0 observer and EV forecasting; operator-configurable staged curtailment threshold and applied readback; hide internal revision, local-only dashboard timestamps, remove persistent Up Next; bounded diagnostic logging distinguishes advisory and executor outcomes and periodic heartbeat checks.",
   "source_handling": {
     "credentials_in_package": false,
     "site_entity_ids_in_package": false,
@@ -16,20 +16,21 @@
     "test_data": "synthetic only"
   },
   "verification": {
-    "status": "Integrated offline source qualification passed; real desktop/landscape browser review and live HA commissioning remain open.",
+    "status": "Integrated offline source qualification passed; real rendered and live test of this candidate pending.",
     "focused": {
-      "command": "python3 -B -m unittest test_disarm_observer test_ev_weekly_schedule test_dashboard_backend_safety test_dashboard_ui_revision test_dashboard_two_chart test_observe_preview_and_transactions test_heartbeat_retention test_native_qualification test_docker_stage -q",
-      "run": 118,
-      "passed": 118,
+      "command": "python3 -B -m unittest test_dashboard_ui_revision test_operational_logging test_dashboard_backend_safety -q",
+      "run": 28,
+      "passed": 28,
       "skipped": 0,
       "failed": 0
     },
     "full": {
       "command": "python3 -B -m unittest discover -q",
-      "run": 461,
-      "passed": 459,
+      "run": 470,
+      "passed": 468,
       "skipped": 2,
-      "failed": 0
+      "failed": 0,
+      "seconds": 43.859
     },
     "opt_in_heartbeat_stress": {
       "command": "TYN_LONG_SAFETY_STRESS=1 python3 -B -m unittest test_independent_safety.LongSafetyStress -q",
@@ -37,13 +38,7 @@
       "passed": 2,
       "skipped": 0,
       "failed": 0,
-      "seconds": 180.081
-    },
-    "manual_transition_stress": {
-      "cycles": 500,
-      "passed": 500,
-      "failed": 0,
-      "fixture": "synthetic native Runtime and Fake gateway"
+      "seconds": 180.06
     },
     "renderer": {
       "command": "dashboard_html pipe to node test_dashboard_chart_render.js",
@@ -51,9 +46,9 @@
     },
     "http_ingress": {
       "passed": true,
-      "scope": "native fake gateway, recurring schedule stage/apply, token conflict, invalid payload, no actuation after completed DISARM"
+      "scope": "native fake gateway, staged threshold, validation, persistence, readback, observer and authority checks"
     },
-    "desktop_landscape_render": "not completed; browser binary unavailable, download blocked, cloud loopback refused",
+    "desktop_landscape_render": "not completed; real user acceptance pending",
     "live_commissioning": false,
     "production_operations": false,
     "container_image_build": false,

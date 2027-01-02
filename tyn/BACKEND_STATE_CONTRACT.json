@@ -57,11 +57,17 @@
     "readback_snapshot": "cached executor observations only; no gateway call is made by GET /api/state"
   },
   "settings_draft": {
-    "revision": "persisted active settings revision",
+    "revision": "persisted active settings revision; internal concurrency/cache key, not visible in dashboard or apply confirmation",
     "draft_token": "opaque per-adapter optimistic concurrency token; rotates after each draft mutation and each successful apply/restore",
     "stale_request": "HTTP 409 draft_conflict with refresh_state=true; request is not applied",
     "settings_draft_token_response": "Successful settings mutations return HTTP 202 with settings_draft_token and settings_revision captured under the existing serialized guard; browser retains unrelated explicitly edited fields only with matching origin token and never silently replays stale edits.",
-    "active_readback": "settings.active reports applied reserve/policy, PV correction, EV calibration and AC cutoff; settings.fields/ev_fields/ac_fields reflect draft values.",
+    "active_readback": "settings.active reports applied reserve/policy (including curtailment_threshold in AUD/kWh), PV correction, EV calibration and AC cutoff; settings.fields/ev_fields/ac_fields reflect draft values.",
+    "curtailment_threshold": {
+      "draft": "settings.fields[] key curtailment_threshold: finite nonnegative numeric AUD/kWh in 0.01 increments",
+      "applied": "settings.active.curtailment_threshold; persisted as curtailment_threshold_aud_kwh under app_settings; legacy records fall back to configured dispatch default (0.01 AUD/kWh by default)",
+      "action": "settings_stage {key: curtailment_threshold,value,draft_token}; settings_apply persists; restore discards draft",
+      "authority": "Apply preserves ARM intent, updates live and advisory dispatch settings, invalidates old economic evidence, requests independent heartbeat requalification of an old automatic authorization, and schedules refresh. No actuator command issued by Settings itself."
+    },
     "weekly_ev_schedule": {
       "draft": "settings.fields[] entry key ev_schedule_rules, type weekly_ev_schedule, value seven ordered rows mon…sun",
       "applied": "settings.active_ev_schedule_rules is separate persisted readback",
@@ -96,7 +102,7 @@
     "execution_stage": "same state label as execution.stage"
   },
   "capabilities": "current server-reported action names; server revalidates every POST independently",
-  "release_version": "1.1.0",
+  "release_version": "1.1.1",
   "controller": {
     "arm_requested": "durable operator intent; not equivalent to current authority or physical state",
     "release_complete": "final SAFE handover receipt; if true and DISARM, no new actuator executor/heartbeat activity",

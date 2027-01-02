@@ -101,7 +101,7 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertIn('A true zero remains visible; unavailable intervals remain gaps.',dashboard_html('a'*32).decode())
         self.assertIn('Price history coverage',dashboard_html('a'*32).decode())
 
-    def test_up_next_uses_active_reserve_schedule_not_draft(self):
+    def test_next_action_api_uses_active_reserve_schedule_without_overview_banner(self):
         _,app=self.make_app()
         app.connect(reconcile_safe=False)
         ui=NativeDashboardRuntime(app).state()
@@ -111,7 +111,9 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertEqual(transition['reserve_percent'],10)
         self.assertEqual(transition['at'],'2026-12-04T23:00:00+11:00')
         html=dashboard_html('a'*32).decode()
-        self.assertIn('Next change from active persisted reserve schedule',html)
+        self.assertNotIn('Next change from active persisted reserve schedule',html)
+        self.assertNotIn('id="next-plan"',html)
+        self.assertNotIn('Up next',html)
 
     def test_history_absence_stays_unavailable_when_pair_is_unconfirmed(self):
         _,app=self.make_app()

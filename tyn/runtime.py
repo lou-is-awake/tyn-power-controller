@@ -14,6 +14,21 @@ import logging
 
 LOGGER=logging.getLogger('tyn.runtime')
 
+
+def _operational_log(level, message, *args):
+    # Diagnostics must never inhibit authority transitions, release or SAFE.
+    # The production composition root additionally queues stdout I/O away
+    # from the runtime and independent heartbeat threads.
+    try:LOGGER.log(level,message,*args)
+    except Exception:pass
+
+
+def _log_number(value):
+    """Format finite operational quantities, never raw entity payloads."""
+    if type(value) not in (int,float):return 'unavailable'
+    from math import isfinite
+    return f'{value:.4f}' if isfinite(value) else 'unavailable'
+
 READ='bom fallback dew humidity room ac energy'.split()
 EXTRA='cycle_meter power_now ems battery_power'.split()
 INVALID=(KeyError,TypeError,ValueError,OverflowError,RuntimeError,OSError)
@@ -94,10 +109,10 @@ class OwnedController(Controller):
             a.safety_heartbeat.set_active(True)
             a.arm_recovery_waiting=False
             a.arm_recovery_key=None
-            LOGGER.info('authority_change at_utc=%s event=operator_arm_requested',
+            _operational_log(logging.INFO,'authority_change at_utc=%s event=operator_arm_requested',
                 datetime.now(timezone.utc).isoformat())
     def release(self):
-        LOGGER.info('authority_change at_utc=%s event=operator_release_requested',
+        _operational_log(logging.INFO,'authority_change at_utc=%s event=operator_release_requested',
             datetime.now(timezone.utc).isoformat())
         return self.owner.safe(operator_release=True)
 
@@ -113,6 +128,7 @@ class Runtime:
         self.preview_key=None
         self.timing={"advisory_published":None}
         self._last_cycle_log_signature=None
+        self._last_vo_log_signature=None
         self._last_operational_log_key=None
         self._last_safe_log_key=None
         self._manual_expiry_safe_boundary=False
@@ -235,7 +251,7 @@ class Runtime:
             self._manual_expiry_safe_boundary=False
         key=(bool(verified),str(reason))
         if key!=self._last_safe_log_key:
-            LOGGER.info('safe_transition at_utc=%s verified=%s pending=%s reason=%s',
+            _operational_log(logging.INFO,'safe_transition at_utc=%s verified=%s pending=%s reason=%s',
                 datetime.now(timezone.utc).isoformat(),bool(verified),not bool(verified),str(reason))
             self._last_safe_log_key=key
         # A fresh confirmed market interval may require a SAFE boundary before
@@ -263,15 +279,40 @@ class Runtime:
         heartbeat=getattr(self,'safety_heartbeat',None)
         if heartbeat is not None:
             heartbeat.set_active(bool(self.arm_requested or self.ctrl.release_pending))
+    def _log_vo_precompute(self):
+        """Log the physical planning stage once per slot/status, not per wake."""
+        try:
+            trace=self.ctrl.timing.get('vo_precompute') or {}
+            key=(trace.get('slot_start'),trace.get('status'))
+            if key[0] is None or key==self._last_vo_log_signature:return
+            self._last_vo_log_signature=key
+            cached=self.ctrl.precomputed_vo or {}
+            plan=cached.get('plan') if cached.get('slot')==stamp(key[0]) else None
+            q1=getattr(getattr(plan,'q1_firm_need',None),'kwh',None)
+            q4=(getattr(plan,'q4_next_cycle_saleable_kwh',None)
+                if getattr(plan,'q4_recovery_available',False) else None)
+            _operational_log(logging.INFO,
+                'vo_precompute slot_utc=%s status=%s duration_ms=%s authority=%s '
+                'q1_kwh=%s q2_kwh=%s q3_kwh=%s q4_kwh=%s',
+                key[0],key[1],_log_number(trace.get('duration_ms')),
+                'ARM' if self.arm_requested else 'DISARM',_log_number(q1),
+                _log_number(getattr(plan,'q2_saleable_kwh',None)),
+                _log_number(getattr(plan,'q3_surplus_pv_kwh',None)),_log_number(q4))
+        except Exception:pass
+
     def _log_confirmed_cycle(self):
-        """Emit one bounded, value-only operational summary per confirmed pair."""
+        """Emit one summary for a confirmed pair and each meaningful outcome change.
+
+        The same market pair may have advisory, ARM/executor and DISARM
+        results. Do not deduplicate those together. Quantities and timings can
+        change on ordinary observation wakes; log them but do not use them as
+        keys, so a stream of identical decisions cannot flood stdout.
+        """
         try:
             p=self.source.observe();signal=p.signal
             if signal.confirmed is not True or signal.fault:return
-            signature=(int(signal.slot),float(signal.buy),float(signal.fit),
+            pair_signature=(int(signal.slot),float(signal.buy),float(signal.fit),
                        None if signal.issued is None else float(signal.issued))
-            if signature==self._last_cycle_log_signature:return
-            self._last_cycle_log_signature=signature
             slot_utc=datetime.fromtimestamp(signal.slot,timezone.utc).isoformat()
             pair_trace=self.source.timing.get('confirmed_pair') or {}
             pair_at=pair_trace.get('pair_observed_at')
@@ -281,7 +322,7 @@ class Runtime:
             vo=dict(self.ctrl.timing.get('vo_precompute') or {})
             try:vo_slot=stamp(vo.get('slot_start')) if vo.get('slot_start') else None
             except (TypeError,ValueError,OverflowError):vo_slot=None
-            vo_status=vo.get('status','not_ready') if vo_slot is not None and int(vo_slot)==int(signal.slot) else 'not_ready_for_current_slot'
+            precompute_status=vo.get('status','not_ready') if vo_slot is not None and int(vo_slot)==int(signal.slot) else 'not_ready_for_current_slot'
             try:va_slot=stamp(va.get('slot_start')) if va.get('slot_start') else None
             except (TypeError,ValueError,OverflowError):va_slot=None
             same_va_slot=va_slot is not None and int(va_slot)==int(signal.slot)
@@ -294,50 +335,115 @@ class Runtime:
             with self.ctrl.lock:
                 target=self.ctrl.last_intended_target
                 auth=self.ctrl.authorization
+                manual_authority=self.ctrl.manual_authority
                 armed=self.ctrl.armed
                 pending=self.ctrl.safety_pending
+                release_pending=self.ctrl.release_pending
                 gate=self.ctrl.reason
                 failure=self.ctrl.last_dispatch_error
+                generation=self.ctrl.generation
+                actual=dict(self.ctrl._readback_values)
+                observed_at=self.ctrl._readback_at
             verified=bool(auth is not None and target is not None and auth.target==target and
-                          auth.price_slot==signal.slot and armed and not pending)
+                          auth.price_slot==signal.slot and auth.generation==generation and
+                          self.arm_requested and armed and not pending)
             executed=self.ctrl.last_decision_snapshot()
             try:executed_slot=stamp(executed.get('slot_start')) if executed else None
             except (TypeError,ValueError,OverflowError):executed_slot=None
             # Keep a current-slot engine evaluation visible while operator ARM
-            # is active even when its actuator gate/readback failed. Execution
-            # evidence is reported independently below as verified/gate/failure.
-            # Once DISARM completes, only the read-only preview may represent
-            # the current slot; an older executor record is never presented as
-            # current advisory output.
-            executor_current=bool(self.arm_requested and executed is not None and
-                executed.get('read_only') is False and executed_slot==signal.slot)
-            preview=self.ctrl.preview_decision_record
-            preview_current=bool(preview is not None and same_va_slot and self.preview_key and
+            # is active even when its actuator gate/readback failed. Require the
+            # latest executor timing to represent that executor result, not
+            # a previous same-slot calculation superseded by a manual or
+            # exceptional rule. A separately published read-only timing
+            # cannot erase a current-slot failed executor decision.
+            executor_timing_current=bool(same_va_slot and va.get('read_only') is False)
+            manual_current=bool(self.arm_requested and manual_authority is not None)
+            manual_verified=bool(manual_current and armed and not pending and target is not None and
+                manual_authority.get('target')==target and manual_authority.get('generation')==generation)
+            executor_current=bool(self.arm_requested and not manual_current and executed is not None and
+                executed.get('read_only') is False and executed_slot==signal.slot and
+                (not executor_timing_current or va_status=='vova_complete'))
+            preview_current=bool(not self.arm_requested and same_va_slot and
+                va.get('read_only') is True and self.preview_key and
                 int(self.preview_key[0])==int(signal.slot))
-            if executor_current:
+            if manual_current:
+                record={};decision_source='manual';va_status='not_evaluated_manual'
+                pair_to_va_ms=va_ms=None
+            elif executor_current:
                 record=executed;decision_source='executor'
+                # A preview published during ARM recovery can replace the
+                # timing entry without replacing the executor decision. Keep
+                # that current-slot evaluation, not the preview's duration.
+                if not executor_timing_current:
+                    va_status='vova_complete';pair_to_va_ms=va_ms=None
             elif preview_current:
-                record=preview;decision_source='read_only_preview'
+                record=self.ctrl.preview_decision_record or {};decision_source='read_only_preview'
+            elif self.arm_requested and (verified or (same_va_slot and va.get('read_only') is False)):
+                # Exceptional and manual paths may bypass Vo/Va. The command
+                # gate and readback still belong to the executor, not a preview.
+                record={};decision_source='executor'
             else:
                 record={};decision_source='none'
-            record_decision=record.get('decision') if isinstance(record,dict) else None
-            intent=getattr(record_decision.get('intent'),'value',record_decision.get('intent')) if isinstance(record_decision,dict) else None
-            reason=record_decision.get('reason_code') if isinstance(record_decision,dict) else None
-            if not same_va_slot:intent=None;reason=None
-            if target is None:profile='none'
-            else:profile=f'{target.mode}/export_{float(target.export):g}kW'
+            record_decision=record.get('decision') or {}
+            intent=getattr(record_decision.get('intent'),'value',record_decision.get('intent'))
+            reason=record_decision.get('reason_code')
+            vo_status=record.get('vo',{}).get('status','not_evaluated')
+            # Do not confuse a missing precompute with a failed/absent actual Vo:
+            # the resolver can legitimately calculate Vo and Va in one call.
+            va_result=record.get('va',{}).get('status','not_evaluated')
+            profile=(f'{target.mode}/export_{float(target.export):g}kW'
+                     if self.arm_requested and target is not None else 'none')
+            advisory=self.preview.get('target') or {} if preview_current else {}
+            advisory_profile=(f'{advisory["mode"]}/export_{float(advisory["export_limit_kw"]):g}kW'
+                              if 'mode' in advisory and 'export_limit_kw' in advisory else 'none')
             failure_type=str(failure).split(':',1)[0] if failure else None
-            LOGGER.info('confirmed_cycle slot_utc=%s import_aud_kwh=%.6f fit_aud_kwh=%.6f vo=%s va=%s decision_source=%s va_intent=%s va_reason=%s pair_to_va_start_ms=%s va_compute_ms=%s executor_gate=%s profile=%s verified=%s command_id=%s failure_type=%s',
-                slot_utc,float(signal.buy),float(signal.fit),vo_status,va_status,decision_source,
-                intent or 'unavailable',reason or 'none',pair_to_va_ms if pair_to_va_ms is not None else 'unavailable',
-                va_ms if va_ms is not None else 'unavailable',str(gate),profile,verified,
-                auth.command_id if auth is not None else 'none',failure_type or 'none')
+            heartbeat_status=('active' if self.arm_requested or release_pending else 'skipped_disarmed')
+            # Do not include command IDs, raw timings, or frequently renewed
+            # quantities in the signature. An ARM/DISARM transition, resolved
+            # decision, changed profile, fault, or new verification is material.
+            # A small continuous setpoint change is not another decision log;
+            # distinguish target modes and export enabled/disabled boundaries.
+            actual_mode=(target.mode,bool(target.export)) if self.arm_requested and target is not None else None
+            advisory_mode=(advisory.get('mode'),bool(advisory.get('export_limit_kw'))) if advisory else None
+            signature=(pair_signature, bool(self.arm_requested), bool(armed),
+                       decision_source,vo_status,va_result,intent,reason,gate,
+                       actual_mode,advisory_mode,verified,manual_verified,failure_type,heartbeat_status)
+            if signature==self._last_cycle_log_signature:return
+            self._last_cycle_log_signature=signature
+            # Report only cached actuator readbacks, never make another device
+            # request for logging. DISARM deliberately claims no current match.
+            rb_claimed=bool(self.arm_requested and observed_at is not None)
+            rb_mode=actual.get('mode') if rb_claimed else None
+            if rb_mode not in ('self','sell','grid','buy','standby'):rb_mode='unavailable'
+            rb_observed=iso(float(observed_at)) if rb_claimed else 'unavailable'
+            rb_values=[_log_number(actual.get(k)) if rb_claimed else 'unavailable'
+                       for k in ('export','pcs','charge','discharge','backup')]
+            _operational_log(logging.INFO,
+                'confirmed_cycle slot_utc=%s import_aud_kwh=%.6f fit_aud_kwh=%.6f '
+                'authority=%s armed=%s vo=%s vo_precompute=%s '
+                'q1_kwh=%s q2_kwh=%s q3_kwh=%s q4_kwh=%s '
+                'va=%s va_result=%s decision_source=%s va_intent=%s va_reason=%s '
+                'va_quantity_kwh=%s pair_to_va_start_ms=%s va_compute_ms=%s '
+                'executor_gate=%s profile=%s advisory_profile=%s verified=%s manual_verified=%s command_id=%s failure_type=%s '
+                'readback_observed_utc=%s readback_mode=%s readback_export_kw=%s readback_pcs_kw=%s '
+                'readback_charge_kw=%s readback_discharge_kw=%s readback_reserve_pct=%s heartbeat=%s',
+                slot_utc,float(signal.buy),float(signal.fit),'ARM' if self.arm_requested else 'DISARM',
+                armed,vo_status,precompute_status,
+                *(_log_number(record.get(k)) for k in ('q1_kwh','q2_kwh','q3_kwh','q4_kwh')),
+                va_status,va_result,decision_source,intent or 'unavailable',reason or 'none',
+                _log_number(record_decision.get('quantity_kwh')),
+                pair_to_va_ms if pair_to_va_ms is not None else 'unavailable',
+                va_ms if va_ms is not None else 'unavailable',str(gate),profile,advisory_profile,verified,manual_verified,
+                auth.command_id if verified else 'none',failure_type or 'none',
+                rb_observed,rb_mode,*rb_values,heartbeat_status)
         except Exception as exc:
             # Logging is diagnostic only and must never affect a control pass.
-            key=(type(exc).__name__,int(self.peer.t//300))
-            if key!=self._last_wake_exception_key:
-                LOGGER.info('cycle_log_unavailable slot_epoch=%s exception_type=%s',key[1]*300,key[0])
-                self._last_wake_exception_key=key
+            try:
+                key=(type(exc).__name__,int(self.peer.t//300))
+                if key!=self._last_wake_exception_key:
+                    _operational_log(logging.INFO,'cycle_log_unavailable slot_epoch=%s exception_type=%s',key[1]*300,key[0])
+                    self._last_wake_exception_key=key
+            except Exception:pass
     def _log_operational_state(self):
         try:
             with self.ctrl.lock:
@@ -345,7 +451,7 @@ class Runtime:
                      bool(self.pending),bool(self.persistence_fault),tuple(sorted(self.errors)))
             if key==self._last_operational_log_key:return
             self._last_operational_log_key=key
-            LOGGER.info('runtime_state at_utc=%s armed=%s safety_pending=%s runtime_pending=%s persistence_fault=%s reason=%s error_categories=%s',
+            _operational_log(logging.INFO,'runtime_state at_utc=%s armed=%s safety_pending=%s runtime_pending=%s persistence_fault=%s reason=%s error_categories=%s',
                 datetime.now(timezone.utc).isoformat(),key[0],key[1],key[3],key[4],key[2],','.join(key[5]) or 'none')
         except Exception:pass
     def controller_observe(self):
@@ -368,6 +474,7 @@ class Runtime:
             self.d['manual_mode']='auto'
             self.local.save()
             self._manual_expiry_safe_boundary=False
+            _operational_log(logging.INFO,'manual_dispatch selected=auto gate=%s',self.ctrl.reason)
             return 0.0
         if mode in ('standby','charge_pv','export_pv'):
             if self.d.get('manual_mode')==mode and float(self.d.get('manual_until',0.))>self.peer.t:
@@ -380,6 +487,32 @@ class Runtime:
         self.j.mark(True,'owned manual '+mode)
         self.local.save()
         self._manual_expiry_safe_boundary=False
+        # This manual command is independent of confirmed market prices, so
+        # retain its successful verification even when no cycle log exists.
+        try:
+            gate=self.ctrl.reason;verified='unavailable';rb_mode='unavailable';rb_export='unavailable'
+            # Never wait for a diagnostic-only snapshot if independent SAFE
+            # is holding the controller lock after a concurrent revocation.
+            if self.ctrl.lock.acquire(blocking=False):
+                try:
+                    active=self.ctrl.manual_authority or {}
+                    target=active.get('target')
+                    # The independent safety thread may have already revoked
+                    # the just-completed transition; report current state.
+                    verified=bool(target is not None and self.arm_requested and self.ctrl.armed and
+                        not self.ctrl.safety_pending and active.get('generation')==self.ctrl.generation)
+                    if verified:
+                        raw_mode=self.ctrl._readback_values.get('mode')
+                        if raw_mode in ('self','sell','grid','buy','standby'):rb_mode=raw_mode
+                        rb_export=_log_number(self.ctrl._readback_values.get('export'))
+                    gate=self.ctrl.reason
+                finally:self.ctrl.lock.release()
+            _operational_log(logging.INFO,
+                'manual_dispatch selected=%s gate=%s verified=%s readback_mode=%s readback_export_kw=%s',
+                mode,gate,verified,rb_mode,rb_export)
+        except Exception:pass
+        # The regular runtime wake owns cycle logging and never asks the
+        # gateway for new diagnostic reads here.
         return until
     @serial
     def temporary_ac_override(self,mode,enabled):
@@ -560,7 +693,7 @@ class Runtime:
                 # SAFE proceeds regardless; prevent any same-process recovery.
                 # Persistence fault remains visible and blocks later arm.
                 self.persistence_fault=True
-                LOGGER.warning('operator_intent_persist_failed event=explicit_disarm')
+                _operational_log(logging.WARNING,'operator_intent_persist_failed event=explicit_disarm')
             self.d.pop('manual_mode',None);self.d.pop('manual_until',None)
         return self.ctrl.safe_now('runtime SAFE request',release_after_verified=operator_release)
     def gap(self,t):
@@ -973,6 +1106,7 @@ class Runtime:
             if 25.0<=next_slot-t<=35.0:
                 preview_settings=(self.preview_dispatch if not self.ctrl.armed else None)
                 self.ctrl.precompute_vo(next_slot,dispatch_override=preview_settings)
+                self._log_vo_precompute()
             if not self.ctrl.armed:
                 self._refresh_read_only_preview(t)
             if self.persistence_fault and not self.ctrl.armed and not self.ctrl.safety_pending:
@@ -1016,7 +1150,7 @@ class Runtime:
             if self.ctrl.armed or self.pending:self.safe()
             exception_key=(stage,type(exc).__name__,int(t//300))
             if exception_key!=self._last_wake_exception_key:
-                LOGGER.info('runtime_exception at_utc=%s stage=%s exception_type=%s',
+                _operational_log(logging.INFO,'runtime_exception at_utc=%s stage=%s exception_type=%s',
                     datetime.fromtimestamp(t,timezone.utc).isoformat(),stage,type(exc).__name__)
                 self._last_wake_exception_key=exception_key
             self._log_confirmed_cycle();self._log_operational_state()
@@ -1156,7 +1290,7 @@ class Runtime:
                 'forced_dispatch_during_authority_failure':60.,
                 'command_readback_safe_or_release_failure':30.})
             for event in events:
-                LOGGER.warning('health_transition at_utc=%s category=%s active=%s kind=%s',
+                _operational_log(logging.WARNING,'health_transition at_utc=%s category=%s active=%s kind=%s',
                     datetime.fromtimestamp(t,timezone.utc).isoformat(),event['category'],
                     event['kind']!='health_recovery',event['kind'])
         except Exception as exc:

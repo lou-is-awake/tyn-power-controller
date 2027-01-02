@@ -1,6 +1,6 @@
-# TYN Power Controller — Version 1.1.0
+# TYN Power Controller — Version 1.1.1
 
-> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime and Supervisor version are `1.1.0`. This release separates DISARM observation from actuation, adds optional recurring EV forecasts, and reorganises the dashboard around operation, readback and staged configuration. The prior native-input recovery, health warnings and Recorder-backed learning remain. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime and Supervisor version are `1.1.1`. This development iteration retains DISARM observation and recurring EV forecasts, exposes the curtailment threshold as a staged setting, simplifies the dashboard and expands operational diagnostic logging. The prior native-input recovery, health warnings and Recorder-backed learning remain. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
 **Hardware scope: Sigenergy SigenStor.** TYN was developed against a Sigenergy system exposed to Home Assistant via sigenergy2mqtt. Its executor uses Sigenergy's EMS work-mode semantics and claims no compatibility with any other inverter brand. Other Sigenergy owners can configure their own entity bindings, subject to verifying their installation-specific limits, mode options, readbacks and protection settings; no model or firmware support matrix is claimed.
 
@@ -44,7 +44,7 @@ This describes the known configuration shape, not a hardware or regional
 support matrix. Exact inverter model and firmware, electrical topology,
 retailer plan, tariff region, HA/Supervisor version and upstream integration
 versions are not certified here. The developer previously reported this exact
-Version 1.0.5 code in use on one installation. That historical report is not evidence of 1.1.0 live operation or hardware qualification. See the current verification summary for the precise scope of offline tests.
+Version 1.0.5 code in use on one installation. That historical report is not evidence of 1.1.1 live operation or hardware qualification. See the current verification summary for the precise scope of offline tests.
 
 The release manifest targets amd64 Home Assistant Supervisor Apps, HA API
 access and Supervisor ingress. It declares no host networking or host port.
