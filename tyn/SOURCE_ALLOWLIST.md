@@ -1,6 +1,6 @@
-# Source allowlist — Version 1.1.1
+# Source allowlist — Version 1.1.2
 
-This source tree is TYN Power Controller Version 1.1.1; Supervisor machine version is `1.1.1`. This development iteration retains completed-DISARM observer operation and recurring EV forecasting, and adds editable curtailment, simpler dashboard display and bounded diagnostic logging. The release summary records actual verification scope; no live installation qualification is claimed. The manifest and `tyn/SHA256SUMS` cover the shipped runtime source, tests, generic examples, configuration, licence/notices and operator documentation, excluding their self-references.
+This source tree is TYN Power Controller Version 1.1.2; Supervisor machine version is `1.1.2`. This development iteration retains completed-DISARM observer operation and recurring EV forecasting, editable curtailment, simpler dashboard display and bounded diagnostic logging. Automated sale mapping preserves the separate grid export and whole-ESS discharge ceilings. The release summary records actual verification scope; no live installation qualification is claimed. The manifest and `tyn/SHA256SUMS` cover the shipped runtime source, tests, generic examples, configuration, licence/notices and operator documentation, excluding their self-references.
 
 ## Current documentation shipped
 

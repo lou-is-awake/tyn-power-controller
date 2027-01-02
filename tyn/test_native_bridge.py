@@ -26,7 +26,7 @@ class NativeBridgeContract(unittest.TestCase):
 
         sell = to_native_intent(self.decision(Intent.SELL, grid=7, ess=5, export=7), armed=True)
         self.assertEqual(sell.profile, "Discharging – PV First")
-        self.assertEqual((sell.export_limit_kw, sell.ess_discharge_limit_kw), (7, 5))
+        self.assertEqual((sell.export_limit_kw, sell.ess_discharge_limit_kw), (7, None))
 
         release = to_native_intent(self.decision(Intent.RELEASE_PV, grid=2, export=2), armed=True)
         self.assertEqual(release.profile, "Maximum Self-consumption")

@@ -1,30 +1,31 @@
-# Version 1.1.1 development verification
+# Version 1.1.2 development verification
 
-Source candidate based on published 1.1.0 development commit `6024225c70216895edb413641d8d99c66a691351`. This is offline qualification of the integrated source, not a stable release or a claim of live Home Assistant installation or physical commissioning.
+Source candidate based on development commit `eb6fbd544e8075a19d6573ec7142e277170debab` (Version 1.1.1). This is offline qualification only. No Home Assistant writes, physical commissioning, GitHub writes, image build or release occurred.
+
+## Correction
+
+Automated SELL previously mapped the battery contribution to net grid export to the whole-ESS discharge ceiling. The bridge now preserves the separate grid-point export cap and leaves the whole-ESS ceiling at its configured site limit. The economic engine, reserve policy, manual export, spike and RATION_ESS mappings are unchanged. The Sigenergy Modbus register contract distinguishes the grid-point export and ESS discharge limits. This does not demonstrate local-load priority in the actual device firmware.
 
 ## Results, 2 January 2027
 
-- Full integrated Python regression suite: **470 run, 468 passed, 2 opt-in heartbeat stress tests skipped, 0 failed**.
-- The two opt-in real-time 90-second heartbeat/SAFE stall tests were run separately: **2 passed, 0 failed**, 180.060 seconds. All 470 distinct Python tests passed.
-- Focused dashboard backend/renderer contract and operational logging tests: **28 passed, 0 failed** (subset of the full suite).
-- Dashboard HTML-to-Node/SVG and editor-flow regression: **passed**, including canonical decimal steps and values, staged edit behavior, draft tokens, local timestamp conversion in summer and winter, EV recurrence and no redundant dashboard banner.
-- Native HTTP ingress and synthetic device tests cover curtailment staging, invalid input rejection, persistence and applied readback, automatic requalification retaining ARM, and advisory-only threshold evaluation after completed DISARM. No hardware commands issued.
-- Operational logging tests cover same confirmed pair across DISARM/ARM, distinct manual outcome, actual Vo completion vs optional precompute, cached readbacks, bounded heartbeat summaries and parked state, queue backpressure and log-error isolation.
-- Docker runtime-copy closure and staged fake startup: **passed** in the full Python suite; no container image was built or deployed.
+- Full Python regression suite (after version/documentation refresh): **472 run, 470 passed, 2 opt-in stress tests skipped, 0 failed**.
+- Focused native bridge, qualification, dashboard UI/backend and logging tests: **47 passed** (subset of full suite).
+- The new resolver/command/readback regression covers small sales, changing load including EV load, near-PCS-limit load, daytime PV, zero ESS sale and configured lower discharge/PCS caps. The original bridge fails four subcases; the corrected bridge passes all six. The Fake gateway validates commands and readbacks, not physical inverter power flow.
+- Manual export, spike, zero-discharge RATION_ESS and curtailment behavior were tested separately.
+- HTML-to-Node/SVG and editor-flow regression: **passed**.
+- Opt-in heartbeat stress: **2 passed, 0 failed** (180.050 s); all 472 distinct Python tests passed.
 
 From `tyn/`:
 
 ```sh
 python3 -B -m unittest discover -q
 TYN_LONG_SAFETY_STRESS=1 python3 -B -m unittest test_independent_safety.LongSafetyStress -q
-python3 -B -m unittest test_dashboard_ui_revision test_operational_logging test_dashboard_backend_safety -q
+python3 -B -m unittest test_native_bridge test_native_qualification test_dashboard_ui_revision test_operational_logging test_dashboard_backend_safety -q
 python3 -B -c "from dashboard import dashboard_html; print(dashboard_html('a'*32).decode())" | node test_dashboard_chart_render.js
 ```
 
 ## Scope and limitations
 
-All device/HA inputs and readbacks in these tests are synthetic; no physical actuation, deployment or live HA changes occurred. The prior 1.1.0 live development evaluation informed these changes; that is not acceptance of this candidate. An actual desktop/landscape render remains unverified in the available environment; Node and HTTP checks are not substitutes for a genuine browser review.
+Before physical acceptance, verify metered grid power, battery power and household load together during a small sale, including a change in household demand and a near-PCS-limit case. Actual grid export must not exceed the planned cap; where supply capacity is tight, local demand should be prioritised rather than importing power to sustain a sale. The available native register definitions and synthetic tests cannot establish this installed firmware's real behaviour. The engine's modeled PCS headroom may not include battery-to-home in both SELL routes; this was not changed without a demonstrated separate model defect. It does not change the independent hard PCS or discharge cap. No Vo/Va economic algorithm change is included.
 
-The candidate retains the 1.1.0 observer authority separation and recurring EV forecast behavior, adds editable ordinary-export curtailment (default one cent per kWh), hides the internal settings revision from UI while preserving concurrency guards, displays local clocks without timezone labels, removes the overview Up Next banner, and expands bounded diagnostic logging without changing the economic formulas or fixed hardware applicability.
-
-The existing held-PV-zero reconstruction is retained; authoritative HA Recorder chart-history backfill after an app-only disconnect and actual rendered acceptance remain open (#8). Dashboard state-payload performance (#9), longer diagnostics retention and full outage/notification qualification (#1), the DST-edge one-time profile seed limitation and standalone AC meter requirement remain outside this iteration. Keep these limitations separate from validated changes.
+The previous limitations remain: actual rendered desktop/landscape acceptance, HA Recorder chart-history backfill after app-only disconnect, dashboard state-payload performance, long diagnostics retention and full notification/outage qualification, DST-edge one-time profile seed and standalone AC meter requirement. See the preceding release and open issues for context.

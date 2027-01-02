@@ -37,7 +37,7 @@ class DashboardUiRevisionTests(unittest.TestCase):
         self.assertIn("clearEditCache(panel);edited=false;notice('');refresh();return",html)
         self.assertIn('function editKey(x)',html)
         self.assertIn('invalidateStaleEdits(s)',html)
-        self.assertIn('TYN Power Controller 1.1.1',html)
+        self.assertIn('TYN Power Controller 1.1.2',html)
         self.assertIn('settings_draft_token',html)
         self.assertNotIn('Up next',html)
         self.assertNotIn('next-plan',html)

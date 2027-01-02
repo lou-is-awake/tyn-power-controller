@@ -1,4 +1,4 @@
-# Setup and first start — Version 1.1.1
+# Setup and first start — Version 1.1.2
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
@@ -31,7 +31,7 @@ The App configuration schema includes twelve options:
 | `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
 | `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
 | `profile_seed` | `"{}"` | JSON string for optional validated profile import |
-| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.1.1 does not publish a TYN EV sensor |
+| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.1.2 does not publish a TYN EV sensor |
 | `legacy_notifications_retired` | `false` | Notification migration guard |
 | `health_notifications_enabled` | `true` | Independent health and planned-EV overrun notifications |
 | `health_fault_reminder_minutes` | `30` | Persistent health warning repeat interval (30–1440 minutes); existing installations use 30 if omitted. |
@@ -85,4 +85,4 @@ Upgrade using the normal Supervisor App update workflow after backing up app-own
 
 Seven new recurring EV forecast rows are prefilled at 21:00 Sydney local for two hours but are all disabled, including on upgrade. A user must enable the desired days, stage the schedule and Apply it. Disabling a day preserves its saved time and duration. Existing one-off plans, calibration and learned profiles are retained. No charger commands, new entity bindings or re-commissioning are introduced by this preference.
 
-Version 1.1.1 introduces no new required entity bindings or commissioning step. The existing optional persistent-fault reminder interval defaults to 30 minutes for existing installs. Existing ownership and restart authority checks remain in place. Confirm the configured source sensors have Recorder history and hourly power statistics; an App restart does not require re-seeding a valid prior profile.
+Version 1.1.2 introduces no new required entity bindings or commissioning step. The existing optional persistent-fault reminder interval defaults to 30 minutes for existing installs. Existing ownership and restart authority checks remain in place. Confirm the configured source sensors have Recorder history and hourly power statistics; an App restart does not require re-seeding a valid prior profile.

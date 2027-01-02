@@ -2,6 +2,12 @@
 
 Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order. Empty categories are omitted. The newest version appears first.
 
+## Version 1.1.2
+
+### Fixed
+
+- Prevent small automated battery sales from limiting discharge needed for household consumption. Keep the planned grid export cap separate from the configured whole-battery discharge ceiling; retain existing site limits, reserve and manual controls.
+
 ## Version 1.1.1
 
 ### New

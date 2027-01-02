@@ -1,4 +1,4 @@
-# Installation prerequisites — Version 1.1.1
+# Installation prerequisites — Version 1.1.2
 
 TYN is an operator-configured Home Assistant App. Before installing, check whether Home Assistant already exposes the required data and, if you intend to commission control, the matching Sigenergy EMS controls. TYN maps existing entities; it does not install or replace the upstream integrations. The executor is Sigenergy-specific and does not claim compatibility with another inverter brand.
 
@@ -20,11 +20,11 @@ Optional native EV instantaneous power and cumulative energy must be mapped as a
 
 ### Household load and separately metered loads
 
-The single total household power meter is authoritative and includes the AC and EV consumption within its metering boundary. For the basic-load profile, Version 1.1.1 subtracts the measured EV load when the optional meter pair is supplied and subtracts measured AC load above the model's 12 W standby allowance. It then represents separately forecast AC and EV loads as additions to the basic-load profile. The measured household total itself is never changed. Without the EV meter pair, historical EV consumption remains part of the total-home-derived profile; manual EV forecasting is still available in 1.1.1. A configured but unavailable meter is not treated as zero.
+The single total household power meter is authoritative and includes the AC and EV consumption within its metering boundary. For the basic-load profile, Version 1.1.2 subtracts the measured EV load when the optional meter pair is supplied and subtracts measured AC load above the model's 12 W standby allowance. It then represents separately forecast AC and EV loads as additions to the basic-load profile. The measured household total itself is never changed. Without the EV meter pair, historical EV consumption remains part of the total-home-derived profile; manual EV forecasting is still available in 1.1.2. A configured but unavailable meter is not treated as zero.
 
 Recurring EV forecasts are optional and are forecast-only. They start disabled and use existing calibration settings, not extra charger bindings. A separate native EV meter pair remains necessary for independently measured EV power and energy; the forecast is not proof that the charger is running.
 
-**Current limitation:** Version 1.1.1 requires a separate AC meter to build the profile. Operating without standalone AC metering is not yet supported. Separate AC/EV optimisation should ultimately be optional; do not mistake the intended design for current functionality or supply a guessed zero-power entity just to satisfy a required binding.
+**Current limitation:** Version 1.1.2 requires a separate AC meter to build the profile. Operating without standalone AC metering is not yet supported. Separate AC/EV optimisation should ultimately be optional; do not mistake the intended design for current functionality or supply a guessed zero-power entity just to satisfy a required binding.
 
 ## 2. Do you intend to control the Sigenergy EMS?
 

@@ -77,10 +77,11 @@ def to_native_intent(decision: object, *, armed: bool = False) -> NativeIntent:
                             grid_import_limit_kw=abs(decision.grid_kw),
                             ess_charge_limit_kw=abs(decision.ess_kw), **common)
     if decision.intent == Intent.SELL:
+        # ess_kw is the battery contribution to net grid export, not the
+        # total ESS discharge needed to serve the house as well. Preserve the
+        # independent grid-point export limit and the configured ESS ceiling.
         return NativeIntent("Discharging – PV First",
-                            min(10.0, decision.export_limit_kw),
-                            ess_discharge_limit_kw=max(0.0, decision.ess_kw),
-                            **common)
+                            min(10.0, decision.export_limit_kw), **common)
     if decision.intent == Intent.RELEASE_PV:
         return NativeIntent("Maximum Self-consumption",
                             min(10.0, decision.export_limit_kw),

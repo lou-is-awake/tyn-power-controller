@@ -1,4 +1,5 @@
 """Synthetic qualification of the fake native lifecycle, executor and guards."""
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -206,7 +207,7 @@ class Qualification(TestCase):
         self.assertAlmostEqual(app.ctrl.last_decision_record['decision']['quantity_kwh'],5/6)
         self.assertEqual(app.ctrl.dev.values['mode'],'sell')
         self.assertEqual(app.ctrl.dev.values['export'],10.0)
-        self.assertEqual(app.ctrl.dev.values['discharge'],8.49)
+        self.assertEqual(app.ctrl.dev.values['discharge'],19.2)
         self.assertEqual(app.ctrl.readback_snapshot()['fields']['mode'],'sell')
         app.stop()
         self.assertFalse(app.ctrl.armed)
@@ -350,6 +351,62 @@ class Qualification(TestCase):
             target, reason, _ = low2.resolve(low2.observe(),slot+15,slot)
         self.assertEqual(reason,'RATION_ESS')
         self.assertEqual(target.export,0.0)
+
+    def test_sale_export_tranche_is_not_total_discharge_ceiling(self):
+        # Reproduce the sub-kW sale, then increase household load to include
+        # EV charging and approach the PCS ceiling. The dispatch authority uses
+        # separate limits: no stale load snapshot can throttle local discharge.
+        # Fake gateway checks commands/readback; it is not an inverter simulator.
+        for pv, load, export, ess, discharge, pcs in (
+            (0., .65, .24, .24, 19.2, 12.),
+            (0., 6.65, .24, .24, 19.2, 12.),
+            (0., 11.9, .24, .24, 19.2, 12.),
+            (2., .65, 1.59, .24, 7., 8.),
+            (2., .65, 1.35, 0., 7., 8.),
+            (0., .65, 0., 0., 7., 8.),
+        ):
+            with self.subTest(pv=pv, load=load, export=export, ess=ess,
+                              discharge=discharge, pcs=pcs):
+                c, p, _, slot = direct_controller(fit=.125, buy=.486)
+                c.dispatch = replace(c.dispatch, discharge_kw=discharge, pcs_kw=pcs)
+                c.forecast.snapshot = lambda s: synthetic_snapshot(
+                    s, p, pv=pv, load=load, fit=.125, buy=.486)
+                plan = SimpleNamespace(q1_firm_need=SimpleNamespace(kwh=0),
+                    q2_saleable_kwh=1, q3_surplus_pv_kwh=0,
+                    q4_next_cycle_saleable_kwh=0, issues=())
+                sale = Decision(Intent.SELL, export, ess, export/12, None,
+                                'fixture', 'sale tranche', export, 0)
+                with patch('executor.decide', return_value=(plan,sale)):
+                    target, reason, _ = c.resolve(p, slot+15, slot)
+                self.assertEqual(reason, 'VALUE_EXPORT')
+                self.assertEqual((target.mode, target.export, target.discharge, target.pcs),
+                                 ('sell', export, discharge, pcs))
+                c._apply(target, lambda: True)
+                self.assertEqual(c.dev.values['export'], export)
+                self.assertEqual(c.dev.values['discharge'], discharge)
+                self.assertEqual(c.dev.values['pcs'], pcs)
+                self.assertTrue(c._actual_matches_target(target))
+
+    def test_manual_export_spike_ration_and_curtailment_keep_distinct_limits(self):
+        slot = BASE//300*300
+        for kwargs, expected_reason in ((dict(manual='export_pv', manual_until=slot+60),
+                                         'manual export'),
+                                        (dict(buy=1.5, fit=1.2), 'spike')):
+            with self.subTest(expected_reason=expected_reason):
+                c, p, _, slot = direct_controller(**kwargs)
+                target, reason, _ = c.resolve(p, slot+15, slot)
+                self.assertEqual((reason, target.mode, target.export, target.discharge),
+                                 (expected_reason, 'sell', 10., 19.2))
+        c, p, _, slot = direct_controller(fit=.005)
+        plan = SimpleNamespace(q1_firm_need=SimpleNamespace(kwh=1),
+            q2_saleable_kwh=0, q3_surplus_pv_kwh=0,
+            q4_next_cycle_saleable_kwh=0, issues=())
+        ration = Decision(Intent.RATION_ESS, -1, 0, 1, None,
+                          'fixture', 'ration', 10, 0)
+        with patch('executor.decide', return_value=(plan,ration)):
+            target, reason, _ = c.resolve(p, slot+15, slot)
+        self.assertEqual((reason, target.mode, target.export, target.discharge),
+                         ('RATION_ESS', 'self', 0., 0.))
 
     def test_confirmed_price_exceptions_stale_and_contradictory_inputs(self):
         neg, p, _, slot = direct_controller(buy=-.10,fit=-.20)

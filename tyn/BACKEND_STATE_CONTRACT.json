@@ -102,7 +102,7 @@
     "execution_stage": "same state label as execution.stage"
   },
   "capabilities": "current server-reported action names; server revalidates every POST independently",
-  "release_version": "1.1.1",
+  "release_version": "1.1.2",
   "controller": {
     "arm_requested": "durable operator intent; not equivalent to current authority or physical state",
     "release_complete": "final SAFE handover receipt; if true and DISARM, no new actuator executor/heartbeat activity",

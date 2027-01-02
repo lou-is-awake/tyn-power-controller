@@ -1,8 +1,8 @@
-# Entity bindings reference — Version 1.1.1
+# Entity bindings reference — Version 1.1.2
 
 Paste each map as a JSON object string in the matching App configuration option. Use **Developer Tools → States** to choose actual IDs and verify units, states, timestamps, and forecast attributes. All example IDs below are generic placeholders. Never copy a display name into a binding. All required native keys must be present and IDs must be unique. `fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, `ev_energy`, and `soc_liveness` are optional; the two EV bindings must be supplied together. A clean start leaves `legacy_bindings` as `{}`; only an intentional one-time import uses the complete 39-key legacy map, with an optional paired AC override extension. Six control bindings are commissioning-only.
 
-Version 1.1.1 adds no native or commissioning-only roles. Recurring EV forecasts are app-owned settings, not HA actuator bindings. After verified DISARM, native observations and advisory calculations continue with actuator executor and heartbeat inactive; an unverified SAFE release remains subject to the existing safety retry.
+Version 1.1.2 adds no native or commissioning-only roles. Recurring EV forecasts are app-owned settings, not HA actuator bindings. After verified DISARM, native observations and advisory calculations continue with actuator executor and heartbeat inactive; an unverified SAFE release remains subject to the existing safety retry.
 
 ## PV shading geometry (no additional binding)
 
