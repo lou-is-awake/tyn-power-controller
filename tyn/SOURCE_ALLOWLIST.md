@@ -5,7 +5,7 @@ This source tree is TYN Power Controller Version 1.08; Supervisor machine versio
 ## Current documentation shipped
 
 - Project overview: `README.md`; App-local navigation: `tyn/README.md`; guide index: `tyn/DOCS.md`.
-- Install and map: `tyn/SETUP_GUIDE.md`, `tyn/BINDINGS.md`, `tyn/AI_INSTALL.md`.
+- Install and map: `INSTALLATION.md`, `tyn/SETUP_GUIDE.md`, `tyn/BINDINGS.md`, `tyn/AI_INSTALL.md`.
 - Operate, customize and commission: `tyn/OPERATIONS.md`, `tyn/FORECASTER_ADAPTATION.md`, `tyn/COMMISSIONING_RUNBOOK.md`.
 - Runtime/build and rights: `tyn/DEPENDENCIES.md`, `tyn/IP_PROVENANCE.md`, `tyn/THIRD_PARTY_INVENTORY.md`, `tyn/THIRD_PARTY_NOTICES.md`.
 - Release record: `tyn/CHANGELOG.md`, `tyn/RELEASE_TEST_SUMMARY.md`.

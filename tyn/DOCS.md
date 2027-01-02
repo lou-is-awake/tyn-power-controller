@@ -4,6 +4,7 @@ These guides describe Version 1.08 (Supervisor version `1.0.8`). Offline regress
 
 ## Current guides
 
+- [Installation prerequisites](../INSTALLATION.md): check the requisite upstream data and Sigenergy control bindings before installation.
 - [Setup](SETUP_GUIDE.md): prerequisites, installation, configuration, first start, upgrades and private profile import.
 - [Bindings](BINDINGS.md): every native, optional, legacy and commissioning-only role, its units and source contract.
 - [Operations](OPERATIONS.md): Vo/Va, Q1–Q4, forecast status, dashboard meanings, troubleshooting, ARM and health warnings.

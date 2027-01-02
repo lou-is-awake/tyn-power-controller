@@ -60,7 +60,7 @@ The executor's five EMS option strings and command meanings are specific to Sige
 
 Install through the Home Assistant Apps repository workflow if the Supervisor can access the source, or use a local App checkout. TYN is not an official Home Assistant Store listing. Fork and adapt the source before commissioning on a different installation.
 
-Start with [`tyn/SETUP_GUIDE.md`](tyn/SETUP_GUIDE.md). The App starts manually,
+Start with the [installation prerequisite checklist](INSTALLATION.md), then follow [`tyn/SETUP_GUIDE.md`](tyn/SETUP_GUIDE.md). The App starts manually,
 observe-only and disarmed, with empty control and legacy maps. Read
 [`tyn/OPERATIONS.md`](tyn/OPERATIONS.md) for input status, profiles, and
 troubleshooting. Transfer control only using the human-confirmed

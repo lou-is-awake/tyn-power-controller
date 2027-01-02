@@ -1,6 +1,6 @@
 {
   "archive_coverage": {
-    "file_count_excluding_manifest": 83,
+    "file_count_excluding_manifest": 84,
     "self_reference": "PACKAGE_MANIFEST.json and tyn/SHA256SUMS are excluded from files_sha256; tyn/SHA256SUMS covers all package paths except itself."
   },
   "baseline": {
@@ -11,9 +11,10 @@
   "default_mode": "observe_only; first install disarmed",
   "files_sha256": {
     ".gitignore": "154f040e827d44628470297037745f6e6befc600cae04ef9a5f3931fa0514c84",
+    "INSTALLATION.md": "6b98123013b1c16d152b8ed0515b9363c2ed1a32b3ab84c838f80e4f6df68571",
     "LICENSE.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "NOTICE.txt": "b184b76f9ef53ae9f1fdba0b85ed604c0cda5c435601010f834a406e5a9186cf",
-    "README.md": "598ddf2f5c2e14461a5d9d9325a9542cd4772cd9084a6d21658873d7256ed5d8",
+    "README.md": "bc8259d7ac5f89c243ab950a9d2a6a2e5cfb17e78a11debc7fdcfc086fc8c9d0",
     "repository.yaml": "daa73baca86f5076f9e33258ac206500f54233b2e4c8a4b15ef2f55ceefc89c3",
     "tyn/AI_INSTALL.md": "d5a0dee5d99f4dc99eed42c0faef89e4699e143e243183ffd7c67f70d3f486c4",
     "tyn/BACKEND_STATE_CONTRACT.json": "aa4a29c3e8d9c28ebb3b3762de8ba02349fdb7eb8cf8ae03b8a79e1a1d19d879",
@@ -21,7 +22,7 @@
     "tyn/CHANGELOG.md": "0cc2755b1ffc500b914fdc0b0b4da7035e6fabe5d1e1f6b68daa572dd1c98750",
     "tyn/COMMISSIONING_RUNBOOK.md": "adec60ef697556467e3382ba43bb5de5fafaff0adc505d1ba24a4aeb2b5186c3",
     "tyn/DEPENDENCIES.md": "df9eb79f66151f263d69c10eccf78fe6c70eedd1d5de761a6cebe1a7eee76a7b",
-    "tyn/DOCS.md": "0d9ff1b9017b6e71eba68a9dea6476e171411c95a3bb20763df4a3a28e099c5f",
+    "tyn/DOCS.md": "d7bda07612f7c530efcc09ad761e555cf1eb0add985e31bf11d180591e181788",
     "tyn/Dockerfile": "fe6cdc81e7f4487a86bccf034425917f854a4f67acba03fcdf347d4fd9325ca5",
     "tyn/FORECASTER_ADAPTATION.md": "c03a046b5de5bb88bbe2acc5c818e9ff5d2b6a55dabcea07150edbd8db6ef2ca",
     "tyn/IP_PROVENANCE.md": "6218e0d522d59b59e52a38de5d52420c2ecee2ce906c6958c9d2bb2e43b4e337",
@@ -34,7 +35,7 @@
     "tyn/RELEASE_TEST_SUMMARY.md": "a60c2345e4e0452e9a5eca8f9f39c8193c4ce0c4f13b89c93981de8da614f33d",
     "tyn/SBOM-test-image.spdx.json": "7ef842e7c2e3c38086c12dcc12f2abf3e245a368a2ff42536f9e0a53311840a6",
     "tyn/SETUP_GUIDE.md": "871de4627e95dde68e657054bb995583fc48b3d2d6dd94fab988d5c2753fedf5",
-    "tyn/SOURCE_ALLOWLIST.md": "ed68d57ef698a5779ef1b11c22ec02fe99339768878f143993cb62d0aa09300d",
+    "tyn/SOURCE_ALLOWLIST.md": "3afc68a4d87676c0ae79ca5b60846f3344e34b60163e0a22d3ffafe0d6639a60",
     "tyn/THIRD_PARTY_INVENTORY.md": "9ecb2d6ea2c60bc5d0192131a777e88b3b47aeb842c38e7d82ac378d2e152d29",
     "tyn/THIRD_PARTY_NOTICES.md": "e3cd3bcdce1447a5b4f142142fe3b2285e6a39013c6f47149d8c2e46e4f28aae",
     "tyn/app_entry.py": "b8dbd55f212a48bd033a2f96541aa00be0a7b2a54ae8fd76c1db0206adefcc40",
