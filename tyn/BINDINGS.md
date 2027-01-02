@@ -105,6 +105,24 @@ A fresh install instead seeds an internal conservative policy, an empty untraine
 
 The legacy map is a snapshot source only. It does not import arm state, manual dispatch, prices, timers, or authority. The `meter` and `session_energy` roles are distinct: the active meter baseline is the cumulative reporting baseline; session energy is the current/accumulated session value. Do not swap them. JSON-valued `input_text` entries must contain valid legacy-format JSON.
 
+## Sigenergy actuator contract
+
+The reference installation uses Sigenergy SigenStor with sigenergy2mqtt. The current production executor is written for Sigenergy EMS control; no compatibility with other inverter brands or universal Sigenergy model/firmware coverage is claimed. Another Sigenergy owner can supply the six existing entity IDs through `control_bindings` without rewriting the mapping only if the actual option strings, command semantics, units, limits and readbacks match this contract.
+
+The five mode option strings are fixed in [runtime_types.py](runtime_types.py):
+
+| Internal mode | Exact Sigenergy EMS select option |
+|---|---|
+| `self` | Maximum Self-consumption (Default) |
+| `sell` | Command Discharging (Output power from PV first) |
+| `grid` | Command Charging (Consume power from the grid first) |
+| `buy` | Command Charging (Consume power from the PV first) |
+| `standby` | Standby |
+
+The source currently validates numerical commands/readbacks against the following absolute software ceilings: export 10 kW, PCS 12 kW, ESS charge 16.8 kW, ESS discharge 19.2 kW; backup reserve 0–100%. The safe operating limits of each installed system are specific to its actual equipment, firmware, electrical connection, inverter and battery configuration. Verify the real limits and supported resolution of each bound number entity and configure policy accordingly; these ceilings are not universal Sigenergy specifications or recommended operating setpoints. The control alias map binds existing entities, not alternative mode strings or new source validation ceilings; if the installed system needs different semantics or ranges, adapt and validate the source before commissioning.
+
+Read and verify the actual option, domain, unit, limit and readback for every alias. Do not guess a similar match or enable commissioned control before the human-approved single-writer handover.
+
 ## Control aliases (commissioning only, six)
 
 | Key | Control meaning | Domain/unit | Example | Verification |

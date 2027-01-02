@@ -2,6 +2,8 @@
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime is Version 1.08 (Supervisor version `1.0.8`). This maintenance release reconnects after native input interruptions, provides persistent health warnings, and recovers adaptive PV and household-load evidence from Home Assistant Recorder. Existing Vo/Va rules and authority checks are retained. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
+**Hardware scope: Sigenergy SigenStor.** TYN was developed against a Sigenergy system exposed to Home Assistant via sigenergy2mqtt. Its executor uses Sigenergy's EMS work-mode semantics and claims no compatibility with any other inverter brand. Other Sigenergy owners can configure their own entity bindings, subject to verifying their installation-specific limits, mode options, readbacks and protection settings; no model or firmware support matrix is claimed.
+
 TYN automates electricity buying and selling around household priorities the
 owner configures. It uses the home’s basic load profile and lets the owner
 plan EV and air-conditioning loads so the energy plan can reflect how the
@@ -47,6 +49,12 @@ tests are synthetic and offline.
 The release manifest targets amd64 Home Assistant Supervisor Apps, HA API
 access and Supervisor ingress. It declares no host networking or host port.
 See [`tyn/DEPENDENCIES.md`](tyn/DEPENDENCIES.md) for runtime and build inputs.
+
+### Reference input stack and actuator bindings
+
+The reference installation uses sigenergy2mqtt for Sigenergy plant observations and control, Amber Express for aligned confirmed import and feed-in prices, Solcast for PV forecasts, and BOM weather. Household load, AC power and optional native EV metering are mapped from the operator's existing Home Assistant entities. The [entity bindings reference](tyn/BINDINGS.md) documents all 31 native roles (22 required, nine optional) and the six commissioning-only control aliases.
+
+The executor's five EMS option strings and command meanings are specific to Sigenergy, not generic interchangeable inverter controls. See the [Sigenergy actuator contract](tyn/BINDINGS.md#sigenergy-actuator-contract) for exact strings, units, software validation ceilings, and installation-specific limit checks. Entity IDs can be changed in the bindings; different hardware behavior cannot be made compatible merely by remapping names.
 
 ## Install, observe, and commission
 

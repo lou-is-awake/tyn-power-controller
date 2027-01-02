@@ -2,6 +2,10 @@
 
 This runbook describes a human-approved ownership transfer. Installing or starting the App does not authorize control. Do not operate two writers in parallel.
 
+## Sigenergy compatibility and actuator mapping
+
+The executor uses Sigenergy-specific EMS options; no other inverter brand is supported or claimed compatible. Review the [Sigenergy actuator contract](BINDINGS.md#sigenergy-actuator-contract) for the exact mode strings, six control aliases and source validation ceilings. For a different Sigenergy installation, map existing entity IDs and verify the installed equipment's limits, unit, option and readback semantics. Do not infer compatibility from similar names; if the contract differs, remain observe-only and require source adaptation and validation before commissioning.
+
 ## Observe-only preparation
 
 1. Make and verify a restorable Home Assistant backup. Record current controller, plant settings, mode, limits, reserve, and actual readbacks.
