@@ -8,7 +8,7 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 
 - Reorganised the complete changelog into consistent, user-focused categories.
 
-## Version 1.1.1 — development feedback iteration
+## Version 1.1.1
 
 ### New
 
@@ -24,7 +24,7 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 - Internal settings revision numbers from the review, confirmation and diagnostics screens.
 - Redundant Up Next banner from the overview.
 
-## Version 1.1.0 — observer mode, recurring EV forecast and dashboard
+## Version 1.1.0
 
 ### New
 
@@ -39,7 +39,7 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 
 **Known limitation:** Authoritative HA Recorder backfill after an app disconnection remains open. See the release verification summary for tests and limitations.
 
-## Version 1.0.8 — input recovery and persistent health warnings
+## Version 1.0.8
 
 ### New
 
@@ -52,7 +52,7 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 - Reconstruct qualified adaptive PV bins from HA Recorder after input recovery. Preserve valid prior data, reject source mismatches and distinguish current model diagnostics from cached forecast history.
 - Run both historical reads off the dispatcher and heartbeat paths. Existing Vo/Va rules, ARM and DISARM behaviour remain unchanged.
 
-## Version 1.0.7 — bounded diagnostics and database write reduction
+## Version 1.0.7
 
 ### New
 
@@ -67,7 +67,7 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 
 - Redundant SQLite writes for unchanged state, price intervals, same-timestamp observations, inactive warnings and identical journal entries. Preserve new samples, changed values, timestamps, history and safety transitions.
 
-## Version 1.0.6 — actuator precision, dashboard fixes and documentation
+## Version 1.0.6
 
 ### New
 
@@ -83,7 +83,7 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 
 - Superseded development and historical evidence from the source package.
 
-## Version 1.0.5 — Q4 recovery qualification and preserved ARM release fix
+## Version 1.0.5
 
 ### Fixed
 
@@ -95,7 +95,7 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 
 - Q4-only near-dusk restriction. Q1–Q3, previous Q2 stage behaviour and 1.0.4 ARM, DISARM and warning safeguards remain unchanged.
 
-## Version 1.0.4 — operator ARM and release correction
+## Version 1.0.4
 
 ### Fixed
 
@@ -104,19 +104,19 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 - Persist verified DISARM release, retry an unverified final SAFE, and prevent heartbeat, wake or restart reconciliation writes after release.
 - Debounce transient verified SAFE changes in health warnings.
 
-## Version 1.0.3 — held SOC liveness
+## Version 1.0.3
 
 ### Fixed
 
 - Allow a configured native gateway communication metric to qualify valid held SOC while retaining direct SOC and the existing 120-second lease. Installations without that optional binding retain the battery-power proxy. No new polling or control logic.
 
-## Version 1.0.2 — persisted-settings compatibility hotfix
+## Version 1.0.2
 
 ### Fixed
 
 - Load saved Version 1.0.0 settings by ignoring only the two retired EV detector keys. Preserve settings revision, calibration, policy, all other settings and history.
 
-## Version 1.0.1 — EV meter and health warning maintenance release
+## Version 1.0.1
 
 ### New
 
@@ -132,16 +132,9 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 
 - Duplicate load-minus-AC EV detection and internal EV energy integration, replaced by optional native meters.
 
-Baseline: public GitHub commit `76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0`. Offline test outcomes are recorded in `RELEASE_TEST_SUMMARY.md`.
-
-## Version 1.0.0 — prepared for acceptance
+## Version 1.0.0
 
 ### New
 
-- Initial public source package under GPL-3.0-only, with provenance, setup, operation and adaptation guides.
-
-### Fixed
-
-- EV live lease integration, alongside preceding dashboard and guarded restart updates. No economic or actuator changes.
-
-Verification: 96 focused regression tests passed.
+- Initial public release of TYN Power Controller, providing household energy forecasting, battery optimisation, EV load planning and a dashboard.
+- GPL-3.0-only source package, with setup, operation and adaptation guides.
