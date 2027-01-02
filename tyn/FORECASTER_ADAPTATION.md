@@ -2,7 +2,7 @@
 
 TYN is an **as-is, operator-configured reference implementation**, not plug-and-play energy software. It has no support commitment, promised updates, or compatibility guarantee. Functionality beyond an example installation is unvalidated. This guide explains how a technically capable user can study and adapt the forecast model for their own installation; it does not certify that adaptation as safe or accurate.
 
-TYN’s product goal is to automate electricity buying and selling around household priorities. Its load forecast can include an owner-learned basic household profile, planned EV charging, AC expectations/schedules, and detected elevated appliance use. These plans inform forecasting. They do not necessarily issue commands to an EV charger or AC appliance. The App’s separate inverter control path is protected by independent ownership, authority, executor, heartbeat, SAFE and readback checks. Do not weaken or bypass those checks to make a forecast fit.
+TYN’s product goal is to automate electricity buying and selling around household priorities. It combines a historically learned basic household profile with forward-looking planned EV charging, weather-informed AC expectations and detected elevated appliance use. This separates routine demand from significant intermittent loads rather than assuming the same activities recur from day to day. These forecasts inform battery decisions; they do not issue commands to an EV charger or AC appliance. The App’s separate inverter control path is protected by independent ownership, authority, executor, heartbeat, SAFE and readback checks. Do not weaken or bypass those checks to make a forecast fit.
 
 ## Read the implementation first
 

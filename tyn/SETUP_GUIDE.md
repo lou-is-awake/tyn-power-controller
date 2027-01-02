@@ -6,7 +6,7 @@
 
 TYN is a Home Assistant Supervisor App for an operator who can identify upstream entities and verify their state, units, timestamps, and semantics. The package manifest targets amd64, requires Home Assistant API access, uses Supervisor ingress, and declares no host networking or host port.
 
-Use the Apps repository or local Apps route through which Supervisor can access the source. A private fork requires separate authorized repository authentication. TYN is not an official Store listing. Follow [Home Assistant Apps documentation](https://developers.home-assistant.io/docs/apps/) for the currently supported installation workflows.
+Use the Apps repository or local Apps route through which Supervisor can access the source. Use the stable main branch for normal installations; the dev branch is for deliberate development testing only, with a single TYN installation and the same commissioning safeguards. A private fork requires separate authorized repository authentication. TYN is not an official Store listing. Follow [Home Assistant Apps documentation](https://developers.home-assistant.io/docs/apps/) for the currently supported installation workflows.
 
 Before changing an existing installation, back up Home Assistant configuration and record current controller ownership. Do not install a second active writer.
 

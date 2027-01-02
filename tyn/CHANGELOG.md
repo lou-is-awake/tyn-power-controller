@@ -2,18 +2,13 @@
 
 Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order. Empty categories are omitted. The newest version appears first.
 
-## Unreleased
-
-### New
-
-- Reorganised the complete changelog into consistent, user-focused categories.
-
 ## Version 1.1.1
 
 ### New
 
 - Editable export curtailment price threshold in Settings, in one-cent increments. Applying the setting saves it and updates the active value in Controls without changing ARM intent.
 - More detailed operational logs in ARM and observer modes, including volume and value decisions, advisory versus executed outcomes, device readback and heartbeat status.
+- Reorganised the complete changelog and refreshed documentation, including the household demand forecasting approach.
 
 ### Fixed
 

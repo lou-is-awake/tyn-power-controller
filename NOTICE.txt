@@ -12,7 +12,7 @@ requirements. Private modifications need not be published. Commercial use
 is not prohibited by the licence.
 
 No support, maintenance, updates or compatibility commitments are made.
-This project is a operator-configured reference implementation, not recommended
+This project is an operator-configured reference implementation, not recommended
 as a plug-and-play controller. The GNU GPL's warranty and liability terms
 apply to the extent permitted by applicable law.
 

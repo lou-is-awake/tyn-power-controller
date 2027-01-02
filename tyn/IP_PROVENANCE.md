@@ -6,7 +6,7 @@ Project and product: TYN Power Controller. Broader project identity, as
 identified by the developer: Rain Pass Sky Green. Home Assistant App slug:
 `tyn`.
 
-The product requirements automate electricity buying and selling while keeping household load and owner-planned EV/AC use configurable.
+The product requirements automate electricity buying and selling around a historically learned household base load, planned EV charging and weather-informed AC forecasts.
 The product distinction between Vo (physical volume) and Va (value-based
 selection), the observe-only default, safety and ownership gates, and the
 requirement for an explicit single-writer handover are part of that
@@ -32,10 +32,7 @@ Copyright (C) 2026-2027 TYN Power Controller contributors. The licence printed i
 
 This release contains site-neutral source, generic examples and synthetic tests. It includes no installation map, household telemetry, credentials, or site identifiers.
 
-The developer previously reported the exact Version 1.0.5 code in use on one
-installation. This historical report does not establish use or qualification
-of the Version 1.1.1 release. Release test evidence is synthetic and offline
-and does not qualify general hardware operation.
+The developer has used TYN on a reference installation. The Version 1.1.1 verification summary documents synthetic and offline testing; it does not qualify general hardware operation.
 
 Use observe-only first, validate entity freshness and device readbacks, back up
 HA, and maintain exactly one writer. Arm only after a human-approved handover.
