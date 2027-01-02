@@ -37,8 +37,6 @@ Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order
 - Display the full Semantic Versioning number.
 - Recover evidenced zero-PV history minutes from existing native observations without writing new chart data. Missing or invalid data remains missing.
 
-**Known limitation:** Authoritative HA Recorder backfill after an app disconnection remains open. See the release verification summary for tests and limitations.
-
 ## Version 1.0.8
 
 ### New
