@@ -4,13 +4,15 @@ TYN is an operator-configured Home Assistant App. Before installing, check wheth
 
 ## 1. Do you have the requisite inputs?
 
-| Source / integration | What must already be available in Home Assistant |
-|---|---|
-| Sigenergy telemetry (sigenergy2mqtt or equivalent Sigenergy Modbus controller) | Actual battery SOC, plant/grid connection and running/health/alarm states, EMS authority/mode, backup reserve, PV and household load, cycle energy and voltage; use the required roles and units in the bindings reference. |
-| Amber Express | Confirmed import and feed-in prices with matching current-interval attributes; price estimates alone cannot authorize economic decisions. |
-| Solcast | Required forecast entities, valid timestamped forecast arrays, issue time and selected `estimate` field. |
-| BOM weather | Existing weather entity with the temperature and forecast attributes the model expects. |
-| Household and AC metering | Existing total household load and AC electrical load observations. Seven complete aligned local days of qualified Recorder hourly statistics are needed for a complete learned load profile; do not invent a profile when unavailable. |
+| Source | Default integration used by the reference installation | Required data in Home Assistant |
+|---|---|---|
+| Inverter/ESS telemetry and control (plant Modbus integration) | [sigenergy2mqtt](https://github.com/seud0nym/sigenergy2mqtt) | Battery SOC, actual PV generation and household power, separately metered AC power, plant/grid state, alarms, EMS authority/mode, backup reserve, cycle energy and voltage. Grid and battery power are additional role-specific observations where available. |
+| Electricity import/export pricing | [Amber Express](https://github.com/hass-energy/amber-express) | Current confirmed import and feed-in prices with matching interval attributes, and price forecast coverage as needed by Va. Estimates alone cannot authorize economic decisions. |
+| Solar PV generation forecast | [Solcast PV Forecast](https://github.com/BJReplay/ha-solcast-solar) | Required PV forecast entities, timestamped numeric forecast arrays, issue time and selected `estimate` field. |
+| Weather observations and forecast | [Bureau of Meteorology](https://github.com/bremor/bureau_of_meteorology) | Existing weather entity with current temperature and compatible hourly forecast data used by the forecaster. |
+| Dedicated EV circuit power and cumulative energy (optional) | Existing native metering; reference HA entities use [Template](https://github.com/home-assistant/core/tree/dev/homeassistant/components/template) and [Integral](https://github.com/home-assistant/core/tree/dev/homeassistant/components/integration) integrations | Independently established instantaneous EV power and cumulative energy, provided as a compatible pair. This is site-specific rather than a mandatory additional integration. Never infer measured EV power from total home load minus AC. |
+
+The source names describe the data needed, not an assertion that any integration with a similar name is compatible. Default integrations are the projects used in the reference installation; alternative sources require equivalent valid entity semantics and validation against the bindings contract. Control remains specific to Sigenergy EMS. The household and AC observations can come from the same inverter/controller Modbus integration via its metering channels. Home Assistant's built-in Recorder must retain seven complete aligned local days of qualified hourly power statistics for a complete learned load profile.
 
 [**Check the complete 31-role binding contract (22 required, nine optional).**](tyn/BINDINGS.md#native-input-roles-31-total-22-required-9-optional)
 
