@@ -8,6 +8,9 @@ from zoneinfo import ZoneInfo
 def _finite(value):
     return isinstance(value,(int,float)) and not isinstance(value,bool) and isfinite(float(value))
 
+EV_SCHEDULE_DAYS=("mon","tue","wed","thu","fri","sat","sun")
+DEFAULT_EV_SCHEDULE_RULES=tuple((day,False,"21:00",2.0) for day in EV_SCHEDULE_DAYS)
+
 class Period(TypedDict):
     start:str
     duration_hours:float
@@ -49,7 +52,13 @@ class ForecastSettings:
     ac_sustain_kw:float=2.5
     # day-mask bit 0=Monday; local start/end minute, mode, expected kW
     ac_schedule_rules:tuple[tuple[int,int,int,str,float],...]=()
+    # day, enabled, Sydney-local HH:mm, elapsed duration hours. The dashboard
+    # wire contract uses seven objects; persistence normalizes them here.
+    ev_schedule_rules:tuple[tuple[str,bool,str,float],...]=DEFAULT_EV_SCHEDULE_RULES
     ev_power_cap_kw:float=7.3
+    # Weekly forecasts use the same calibrated charger estimate as one-off
+    # planning; the cap above remains only the physical forecast ceiling.
+    ev_schedule_kw:float=6.053
 
     def __post_init__(self):
         ZoneInfo(self.timezone_name)
@@ -57,7 +66,25 @@ class ForecastSettings:
         if not 1<=self.horizon_hours<=48 or not 0<=self.reserve_soc<=1: raise ValueError("forecast horizon/reserve")
         if len(self.base_load_profile_kw)!=24 or any(not _finite(x) or x<0 for x in self.base_load_profile_kw): raise ValueError("base load profile")
         if len(self.pv_shading_horizon_azimuth_deg)!=len(self.pv_shading_horizon_altitude_deg): raise ValueError("shading profile")
-        if not 0<=self.ac_max_kw<=12 or not 0<=self.ev_power_cap_kw<=12: raise ValueError("load caps")
+        if (not 0<=self.ac_max_kw<=12 or not 0<=self.ev_power_cap_kw<=12 or
+                not _finite(self.ev_schedule_kw) or not 0<=self.ev_schedule_kw<=7.3): raise ValueError("load caps")
+        raw=self.ev_schedule_rules
+        if not isinstance(raw,(list,tuple)) or len(raw)!=7:raise ValueError("EV weekly schedule must contain seven rows")
+        normalized=[]
+        for index,row in enumerate(raw):
+            if isinstance(row,dict):
+                if set(row)!={"day","enabled","start_local","duration_hours"}:raise ValueError("EV weekly row fields")
+                day,enabled,start,duration=(row["day"],row["enabled"],row["start_local"],row["duration_hours"])
+            elif isinstance(row,(list,tuple)) and len(row)==4:
+                day,enabled,start,duration=row
+            else:raise ValueError("invalid EV weekly row")
+            if day!=EV_SCHEDULE_DAYS[index] or type(enabled) is not bool:raise ValueError("EV weekly days must be Monday through Sunday and enabled must be boolean")
+            if not isinstance(start,str) or not __import__("re").fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",start):raise ValueError("EV start_local must be HH:mm")
+            hour,minute=(int(x) for x in start.split(":"))
+            if minute not in (0,15,30,45):raise ValueError("EV start_local must use a 15-minute boundary")
+            if not _finite(duration) or not .5<=float(duration)<=24 or abs(float(duration)*2-round(float(duration)*2))>1e-9:raise ValueError("EV duration must be 0.5–24 hours in 0.5-hour steps")
+            normalized.append((day,enabled,start,float(duration)))
+        object.__setattr__(self,"ev_schedule_rules",tuple(normalized))
 
 @dataclass(frozen=True)
 class ForecastInputs:
@@ -242,7 +269,91 @@ class Forecast:
             return min(s.ac_max_kw,1.)
         return 0.
 
-    def _ev_kw(self,t):
+    def _oneoff_ev_window(self):
+        i=self.inputs
+        if not i.ev_plan_committed:return None
+        try:
+            start=float(i.ev_plan_start);end=float(i.ev_plan_end)
+            expiry=float(i.ev_plan_expires_at or 0.)
+            if expiry:end=min(end,expiry)
+            if not (_finite(start) and _finite(end) and start<end):return None
+            return (start,end)
+        except (TypeError,ValueError,OverflowError):return None
+
+    @staticmethod
+    def _resolve_sydney_start(day,start_local):
+        """Resolve a local wall start only when it maps to exactly one instant."""
+        naive=datetime.strptime(f"{day.isoformat()} {start_local}","%Y-%m-%d %H:%M")
+        zone=ZoneInfo("Australia/Sydney");candidates={}
+        for fold in (0,1):
+            aware=naive.replace(tzinfo=zone,fold=fold)
+            epoch=aware.timestamp()
+            roundtrip=datetime.fromtimestamp(epoch,zone)
+            if roundtrip.replace(tzinfo=None)==naive:candidates[round(epoch,6)]=epoch
+        if not candidates:
+            raise ValueError(f"EV weekly start {start_local} does not exist in Australia/Sydney on {day.isoformat()} (DST gap)")
+        if len(candidates)>1:
+            raise ValueError(f"EV weekly start {start_local} is ambiguous in Australia/Sydney on {day.isoformat()} (DST fold)")
+        return next(iter(candidates.values()))
+
+    def _weekly_ev_occurrence_report(self,start,end):
+        """Return scheduled intervals plus explicit DST omissions for a span."""
+        start=float(start);end=float(end)
+        if not end>start:return (),(),()
+        zone=ZoneInfo("Australia/Sydney")
+        first=datetime.fromtimestamp(start,zone).date()-timedelta(days=1)
+        last=datetime.fromtimestamp(end,zone).date()
+        rows={day:(enabled,local,duration) for day,enabled,local,duration in self.settings.ev_schedule_rules}
+        oneoff=self._oneoff_ev_window();out=[];issues=[];overridden=[];day=first
+        while day<=last:
+            key=EV_SCHEDULE_DAYS[day.weekday()]
+            enabled,local,duration=rows[key]
+            if enabled:
+                try:a=self._resolve_sydney_start(day,local)
+                except ValueError as exc:
+                    day_start=datetime.combine(day,datetime.min.time()).replace(tzinfo=zone).timestamp()
+                    day_end=(datetime.combine(day,datetime.min.time()).replace(tzinfo=zone)+timedelta(days=1)).timestamp()
+                    if start<day_end and end>day_start:issues.append(str(exc))
+                    day+=timedelta(days=1)
+                    continue
+                b=a+float(duration)*3600.
+                if a<end and b>start:
+                    # The explicit one-off owns an entire overlapping weekly
+                    # occurrence. Never sum the two planning assumptions.
+                    if oneoff is None or not (a<oneoff[1] and b>oneoff[0]):out.append((a,b))
+                    else:overridden.append(f"{day.isoformat()} {local}: weekly occurrence superseded by committed one-off EV plan")
+            day+=timedelta(days=1)
+        return tuple(sorted(out)),tuple(issues),tuple(overridden)
+
+    def _weekly_ev_occurrences(self,start,end):
+        """Valid full elapsed-time intervals; DST omissions are exposed separately."""
+        return self._weekly_ev_occurrence_report(start,end)[0]
+
+    def planned_ev_schedule(self,start=None,end=None):
+        """Effective forecast-only plan windows and completeness for engine Q4."""
+        i=self.inputs;now=float(self.clock())
+        if start is None:start=now
+        if end is None:
+            end=min(float(i.pv_forecast_valid_until or 0.),
+                    max((float(t)+900. for t,_ in i.raw_pv_points),default=0.))
+        start=float(start);end=float(end)
+        recurring,issues,overridden=self._weekly_ev_occurrence_report(start,end)
+        windows=list(recurring)
+        oneoff=self._oneoff_ev_window()
+        if oneoff is not None and oneoff[1]>now and oneoff[0]<end and oneoff[1]>start:
+            windows.append(oneoff)
+        return {"windows":tuple(sorted(windows)),"complete":not issues,
+                "issues":issues,"overridden":overridden}
+
+    def planned_ev_windows(self,start=None,end=None):
+        """Effective forecast-only EV plan windows, as full epoch-second pairs.
+
+        These are the same occurrences represented by load in provider rows.
+        No charger command or one-off plan state is created or changed here.
+        """
+        return self.planned_ev_schedule(start,end)["windows"]
+
+    def _ev_kw(self,t,weekly=()):
         i=self.inputs; s=self.settings
         live=0.
         lease_end=min(i.ev_active_until or i.observed_at+1800,i.observed_at+1800)
@@ -251,15 +362,17 @@ class Forecast:
         plan_valid=(i.ev_plan_committed and i.ev_plan_start<=t<i.ev_plan_end and
                     not (i.ev_plan_expires_at and t>=i.ev_plan_expires_at))
         if plan_valid:return max(live,min(s.ev_power_cap_kw,max(0.,float(i.ev_plan_kw))))
+        recurring=s.ev_schedule_kw if any(a<=t<b for a,b in weekly) else 0.
         # A projected session may continue after a committed endpoint only
         # when genuinely fresh post-end observation supports it. A stale
         # state learned before the planned endpoint cannot extend the plan.
+        # A separate, unshadowed weekly occurrence may still be forecast.
         post_end_observed=(i.ev_plan_committed and t>=i.ev_plan_end and
                            i.observed_at>=i.ev_plan_end and i.ev_active)
-        if i.ev_plan_committed and t>=i.ev_plan_end and not post_end_observed:return 0.
-        return live
+        if i.ev_plan_committed and t>=i.ev_plan_end and not post_end_observed:return recurring
+        return max(live,recurring)
 
-    def _ev_average_kw(self,start,end):
+    def _ev_average_kw(self,start,end,weekly=None):
         """Integrate EV contribution inside one unchanged provider interval.
 
         EV timestamps describe power-time overlap; they are not telemetry or
@@ -270,6 +383,10 @@ class Forecast:
         start=float(start);end=float(end)
         if not end>start:return 0.
         i=self.inputs; edges={start,end}
+        if weekly is None:weekly=self._weekly_ev_occurrences(start,end)
+        for a,b in weekly:
+            if start<a<end:edges.add(a)
+            if start<b<end:edges.add(b)
         # Match _ev_kw's effective lease, including a missing or longer raw lease.
         lease_end=min(i.ev_active_until or i.observed_at+1800,i.observed_at+1800)
         for edge in (i.ev_plan_start,i.ev_plan_end,i.ev_plan_expires_at,
@@ -277,7 +394,7 @@ class Forecast:
             if _finite(edge) and start<float(edge)<end:edges.add(float(edge))
         points=sorted(edges);energy=0.
         for a,b in zip(points,points[1:]):
-            energy+=self._ev_kw((a+b)/2)*(b-a)/3600.
+            energy+=self._ev_kw((a+b)/2,weekly)*(b-a)/3600.
         return energy/((end-start)/3600.)
 
     def _pv_kw(self,t):
@@ -327,6 +444,7 @@ class Forecast:
         bridge_end=min(float(i.pv_forecast_valid_until or 0.),
                        max((float(t)+900. for t,_ in i.raw_pv_points),default=0.))
         if bridge_end<=slot: raise ValueError("PV forecast has no current physical bridge")
+        weekly_ev,ev_schedule_issues,ev_schedule_overridden=self._weekly_ev_occurrence_report(slot,bridge_end)
         # Preserve source-native boundaries: the confirmed live Amber leg is
         # usually 5m, forecast tariff legs may be 30m, and Solcast PV points
         # are half-hourly. No synthetic 5m rows are invented across 30m data.
@@ -361,7 +479,7 @@ class Forecast:
                     if ident and a<=t<b: active[ident]=max(active.get(ident,0.),max(0.,float(kw)))
                 elevated=sum(active.values()) # duplicate IDs collapse; distinct plans add
             ac=self._ac_kw(t)
-            ev=self._ev_average_kw(t,period_end) if i.load_profile_excludes_ev else 0.
+            ev=self._ev_average_kw(t,period_end,weekly_ev) if i.load_profile_excludes_ev else 0.
             pv=self._pv_kw(t)
             rows.append(dict(start=datetime.fromtimestamp(t,timezone.utc).isoformat(),duration_hours=(period_end-t)/3600,
                 pv_dc_kw=pv,load_ac_kw=max(0.,base+elevated+ac+ev),reserve_soc=float(i.reserve_soc if i.reserve_soc is not None else s.reserve_soc)))
@@ -402,6 +520,9 @@ class Forecast:
                 effective_pv_kw=round(float(rows[0]['pv_dc_kw']),7) if rows else None),
             ev_plan_status=ev_status,ev_session_started_at=iso(i.ev_session_started_at) if i.ev_session_started_at else "",
             ev_session_energy_start_kwh=i.ev_session_energy_start_kwh,ev_meter_energy_kwh=i.ev_meter_energy_kwh,
+            ev_schedule={"status":"unavailable" if ev_schedule_issues else "complete",
+                "issues":list(ev_schedule_issues),"overridden_occurrences":list(ev_schedule_overridden),
+                "occurrences_in_covered_horizon":len(weekly_ev)},
             ev_notify_plan_expired=bool(i.ev_plan_committed and i.ev_plan_end<=now and not i.ev_plan_notification_sent),
             ac_observed_phase=i.ac_observed_phase,ac_cutoff_local=f"{s.ac_cutoff_hour:02d}:{s.ac_cutoff_minute:02d}",
             calibration_age_seconds=max(0.,now-i.physical_factor_as_of) if i.physical_factor_as_of else None)

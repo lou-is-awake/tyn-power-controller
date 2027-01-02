@@ -102,6 +102,26 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         finally:
             app.ctrl.dev.write = original_write
 
+    def test_repeated_release_after_completed_disarm_is_historical_and_does_not_read_or_write(self):
+        app = self._fake_app()
+        adapter = NativeDashboardRuntime(app)
+        app.arm_requested = False
+        app.release_complete = True
+        app.ctrl.released = True
+        app.ctrl.release_pending = False
+        app.ctrl.release = lambda: self.fail('repeated release must not call controller.release')
+        app.ctrl.readback_snapshot = lambda: self.fail('repeated release must not read device state')
+
+        reply = adapter._release_reply()
+
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(reply.body['status'], 'already_disarmed')
+        self.assertTrue(reply.body['completed'])
+        self.assertFalse(reply.body['readback']['verified'])
+        self.assertFalse(reply.body['readback']['fresh'])
+        self.assertTrue(reply.body['readback']['historical'])
+        self.assertIsNone(reply.body['execution']['profile'])
+
     def test_sim_step_is_not_an_available_or_callable_production_action(self):
         t = int(stamp('2026-12-29T12:00:00+11:00'))
         options, native, controls = fixture_options(True)
@@ -154,6 +174,35 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         self.assertEqual(upgraded.active_calibration["charger_a"], 24.0)
         self.assertEqual(upgraded.source.policy, adapter.source.policy)
         self.assertFalse(upgraded.app.ctrl.armed)
+
+    def test_weekly_ev_http_stage_apply_readback_and_conflict_after_verified_disarm(self):
+        app=self._fake_app();adapter=NativeDashboardRuntime(app);base=self._server(adapter)
+        app.ctrl.arm();app.manual_dispatch('export_pv')
+        with self._post(base,'release',{}) as response:
+            self.assertEqual(json.loads(response.read())['status'],'safe_verified')
+        before=list(app.ctrl.dev.log)
+        def get():return json.loads(urlopen(base+'/api/state',timeout=3).read())
+        state=get();old_token=state['settings']['draft_token'];rules=state['settings']['active_ev_schedule_rules']
+        self.assertEqual(len(rules),7);self.assertFalse(any(x['enabled'] for x in rules))
+        staged=[dict(x) for x in rules];staged[0].update(enabled=True,start_local='21:15',duration_hours=2.5)
+        malformed=[dict(x) for x in staged];malformed[0]['enabled']=1
+        with self.assertRaises(HTTPError) as invalid:self._post(base,'settings_stage',{'key':'ev_schedule_rules','value':malformed,'draft_token':old_token})
+        self.assertEqual(invalid.exception.code,400)
+        with self._post(base,'settings_stage',{'key':'ev_schedule_rules','value':staged,'draft_token':old_token}) as response:
+            self.assertEqual(response.status,202);body=json.loads(response.read())
+        current=get();token=body['settings_draft_token'];self.assertEqual(token,current['settings']['draft_token']);self.assertNotEqual(token,old_token)
+        self.assertEqual(current['settings']['active_ev_schedule_rules'],rules)
+        self.assertEqual(next(x['value'] for x in current['settings']['fields'] if x['key']=='ev_schedule_rules'),staged)
+        with self.assertRaises(HTTPError) as stale:self._post(base,'settings_apply',{'draft_token':old_token})
+        self.assertEqual(stale.exception.code,409)
+        with self._post(base,'settings_apply',{'draft_token':token}) as response:
+            self.assertEqual(response.status,202);body=json.loads(response.read())
+        current=get();self.assertEqual(current['settings']['active_ev_schedule_rules'],staged);self.assertEqual(body['settings_draft_token'],current['settings']['draft_token']);self.assertFalse(current['controller']['arm_requested'])
+        self.assertEqual(current['settings']['draft_status'],'Clean');self.assertFalse(app.source.inputs.ev_plan_committed)
+        self.assertEqual(app.ctrl.dev.log,before)
+        with self._post(base,'release',{}) as response:
+            repeat=json.loads(response.read());self.assertEqual(repeat['status'],'already_disarmed');self.assertFalse(repeat['readback']['fresh'])
+        self.assertEqual(app.ctrl.dev.log,before)
 
     def test_settings_draft_token_rejects_stale_stage_and_apply(self):
         app = self._fake_app()

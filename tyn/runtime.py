@@ -4,7 +4,7 @@ from dataclasses import replace
 from host import Source,Policy,ROLES,value,stamp
 from bridge import iso
 from forecaster import ForecastInputs,Forecast
-from executor import Controller,DispatchLoop,DispatchSettings
+from executor import Controller,DispatchLoop,DispatchSettings,SAFE
 from heartbeat import IndependentHeartbeat
 from runtime_types import Fake,HA,Journal,validate,LIMIT
 from services import Local,screen
@@ -87,9 +87,11 @@ class OwnedController(Controller):
                 raise RuntimeError('operator arm intent could not be persisted')
             a.arm_requested=True
             a.release_complete=False
+            a._manual_expiry_safe_boundary=False
             self.released=False
             self.release_pending=False
             super().arm()
+            a.safety_heartbeat.set_active(True)
             a.arm_recovery_waiting=False
             a.arm_recovery_key=None
             LOGGER.info('authority_change at_utc=%s event=operator_arm_requested',
@@ -113,6 +115,7 @@ class Runtime:
         self._last_cycle_log_signature=None
         self._last_operational_log_key=None
         self._last_safe_log_key=None
+        self._manual_expiry_safe_boundary=False
         self._last_wake_exception_key=None
         self.last_transaction_stage='idle'
         self.history_recovery_generation=0
@@ -208,6 +211,7 @@ class Runtime:
         self.ctrl.on_journal=self._journal_callback
         self.safety_heartbeat=IndependentHeartbeat(self.ctrl,period=30.0)
         self.ctrl.on_authorization=lambda _record:self.safety_heartbeat.request_check()
+        self.safety_heartbeat.set_active(bool(self.arm_requested or self.ctrl.release_pending))
         self.safety_heartbeat.start()
         self.online=False
         # The independent input watchdog must not treat a socket alone as a
@@ -227,6 +231,8 @@ class Runtime:
     def _safe_callback(self,verified,reason):
         self.pending=not verified
         self.dispatching=False
+        if 'manual profile expired' not in str(reason):
+            self._manual_expiry_safe_boundary=False
         key=(bool(verified),str(reason))
         if key!=self._last_safe_log_key:
             LOGGER.info('safe_transition at_utc=%s verified=%s pending=%s reason=%s',
@@ -238,6 +244,7 @@ class Runtime:
         preserve_manual=('market authority' in str(reason) or 'confirmed price interval' in str(reason))
         if 'manual profile expired' in str(reason):
             self.d['manual_mode']='auto';self.d.pop('manual_until',None)
+            self._manual_expiry_safe_boundary=True
         elif not preserve_manual:
             self.d.pop('manual_mode',None);self.d.pop('manual_until',None)
         if verified:
@@ -253,6 +260,9 @@ class Runtime:
                 else:
                     self.errors.pop('release_persistence',None)
         else:self.errors['release']='SAFE_PENDING: '+str(reason)
+        heartbeat=getattr(self,'safety_heartbeat',None)
+        if heartbeat is not None:
+            heartbeat.set_active(bool(self.arm_requested or self.ctrl.release_pending))
     def _log_confirmed_cycle(self):
         """Emit one bounded, value-only operational summary per confirmed pair."""
         try:
@@ -281,13 +291,6 @@ class Runtime:
             if same_va_slot and pair_epoch is not None and va.get('started_at'):
                 try:pair_to_va_ms=round(max(0.0,(stamp(va['started_at'])-pair_epoch)*1000.0),1)
                 except (TypeError,ValueError,OverflowError):pass
-            record=self.ctrl.last_decision_snapshot()
-            decision_source='executor' if record else 'read_only_preview'
-            if not record:record=self.ctrl.preview_decision_record or {}
-            record_decision=record.get('decision') if isinstance(record,dict) else None
-            intent=getattr(record_decision.get('intent'),'value',record_decision.get('intent')) if isinstance(record_decision,dict) else None
-            reason=record_decision.get('reason_code') if isinstance(record_decision,dict) else None
-            if not same_va_slot:intent=None;reason=None
             with self.ctrl.lock:
                 target=self.ctrl.last_intended_target
                 auth=self.ctrl.authorization
@@ -297,6 +300,30 @@ class Runtime:
                 failure=self.ctrl.last_dispatch_error
             verified=bool(auth is not None and target is not None and auth.target==target and
                           auth.price_slot==signal.slot and armed and not pending)
+            executed=self.ctrl.last_decision_snapshot()
+            try:executed_slot=stamp(executed.get('slot_start')) if executed else None
+            except (TypeError,ValueError,OverflowError):executed_slot=None
+            # Keep a current-slot engine evaluation visible while operator ARM
+            # is active even when its actuator gate/readback failed. Execution
+            # evidence is reported independently below as verified/gate/failure.
+            # Once DISARM completes, only the read-only preview may represent
+            # the current slot; an older executor record is never presented as
+            # current advisory output.
+            executor_current=bool(self.arm_requested and executed is not None and
+                executed.get('read_only') is False and executed_slot==signal.slot)
+            preview=self.ctrl.preview_decision_record
+            preview_current=bool(preview is not None and same_va_slot and self.preview_key and
+                int(self.preview_key[0])==int(signal.slot))
+            if executor_current:
+                record=executed;decision_source='executor'
+            elif preview_current:
+                record=preview;decision_source='read_only_preview'
+            else:
+                record={};decision_source='none'
+            record_decision=record.get('decision') if isinstance(record,dict) else None
+            intent=getattr(record_decision.get('intent'),'value',record_decision.get('intent')) if isinstance(record_decision,dict) else None
+            reason=record_decision.get('reason_code') if isinstance(record_decision,dict) else None
+            if not same_va_slot:intent=None;reason=None
             if target is None:profile='none'
             else:profile=f'{target.mode}/export_{float(target.export):g}kW'
             failure_type=str(failure).split(':',1)[0] if failure else None
@@ -340,6 +367,7 @@ class Runtime:
             self.d['manual_until']=0.
             self.d['manual_mode']='auto'
             self.local.save()
+            self._manual_expiry_safe_boundary=False
             return 0.0
         if mode in ('standby','charge_pv','export_pv'):
             if self.d.get('manual_mode')==mode and float(self.d.get('manual_until',0.))>self.peer.t:
@@ -351,6 +379,7 @@ class Runtime:
         self.d['manual_mode']=mode
         self.j.mark(True,'owned manual '+mode)
         self.local.save()
+        self._manual_expiry_safe_boundary=False
         return until
     @serial
     def temporary_ac_override(self,mode,enabled):
@@ -522,6 +551,7 @@ class Runtime:
     def safe(self,operator_release=False):
         # This entry point intentionally skips database, telemetry and health gates.
         if operator_release:
+            self._manual_expiry_safe_boundary=False
             self.arm_requested=False
             self.arm_recovery_waiting=False
             self.arm_recovery_key=None
@@ -545,6 +575,7 @@ class Runtime:
     @serial
     def disconnect(self):
         self.input_session_ready=False
+        self._manual_expiry_safe_boundary=False
         # Connection outages are reported by the separate input watchdog.
         # Don't also report a fresh missed-cycle episode immediately after
         # reconnect before the executor has an ordinary economic grace period.
@@ -799,7 +830,7 @@ class Runtime:
 
     def _refresh_read_only_preview_impl(self,t):
         """Evaluate the same pure Vo/Va resolver without creating authority."""
-        if getattr(self,'control_enabled',self.dispatch is not None):
+        if self.ctrl.armed:
             return
         if self.preview_dispatch is None:
             self.preview={'status':'unavailable','reason':'Preview settings unavailable','read_only':True}
@@ -813,7 +844,11 @@ class Runtime:
                 for r in ('soc','buy','fit','poll','field','today','tomorrow','third'))
             key=(slot,observations,plant.observed,plant.soc,sig.slot,sig.issued,sig.buy,sig.fit,
                  self.source.inputs.observed_at,self.source.inputs.load_profile_as_of,
-                 self.source.inputs.pv_issued_at)
+                 self.source.inputs.pv_issued_at,
+                 self.source.inputs.ev_plan_committed,self.source.inputs.ev_plan_start,
+                 self.source.inputs.ev_plan_end,self.source.inputs.ev_plan_kw,
+                 self.source.inputs.ev_plan_expires_at,
+                 self.preview_dispatch)
             if key==self.preview_key and t<float(self.preview.get('valid_until',0.)):return
             self.preview_key=key
             self.ctrl.preview_decision_record=None
@@ -849,8 +884,11 @@ class Runtime:
     def wake(self,manual):
         t=self.peer.t
         self._apply_history_recovery()
-        if float(self.d.get('manual_until',0.)) and t>=float(self.d['manual_until']):
+        manual_expired=bool(float(self.d.get('manual_until',0.)) and
+                            t>=float(self.d['manual_until']))
+        if manual_expired:
             self.d['manual_mode']='auto';self.d.pop('manual_until',None)
+            self._manual_expiry_safe_boundary=True
         self.count+=1
         self.next=min(t+15,(t//15+1)*15)
         db=self.j.db
@@ -986,6 +1024,23 @@ class Runtime:
         finally:self.local.batch=False
         if self.pending:
             self.safe()
+            self._log_confirmed_cycle();self._log_operational_state()
+            return
+        # Continue the observer pipeline above, but after a verified operator
+        # DISARM do not let a stale timer boundary probe or reassert the device.
+        if self.ctrl.released and not self.arm_requested:
+            self._manual_expiry_safe_boundary=False
+            self._log_confirmed_cycle();self._log_operational_state()
+            return
+        # A heartbeat may expire a manual timer asynchronously before this
+        # runtime wake. Keep the verified SAFE transition as a full boundary:
+        # this wake ingests inputs and reports normally, but cannot immediately
+        # replace SAFE with automatic economics on the same expired timer.
+        if self._manual_expiry_safe_boundary:
+            if (self.ctrl.manual_authority is not None or
+                    not self.ctrl._actual_matches_target(SAFE)):
+                self.ctrl.safe_now('manual profile expired',keep_armed_after_verified=True)
+            self._manual_expiry_safe_boundary=False
             self._log_confirmed_cycle();self._log_operational_state()
             return
         if not self.ctrl.armed:

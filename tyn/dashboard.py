@@ -6,12 +6,13 @@ accepts entity IDs, service names, URLs, register names, or HA payloads.
 from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Mapping
+import sqlite3
 import json, hmac, re, secrets
 from dataclasses import asdict, replace, dataclass
 from copy import deepcopy
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from math import isfinite
+from math import isfinite, ceil
 from host import value
 from runtime import stamp
 
@@ -206,13 +207,16 @@ def _valid_payload_inner(action: str, payload: object) -> bool:
                 and type(b["reserve_soc"]) in (int,float) and 2<=b["reserve_soc"]<=40 for b in blocks))
     if action == "sell_cutoff": return type(payload["soc"]) in (int, float) and 0 <= payload["soc"] <= 100
     if action == "settings_stage":
-        if not isinstance(payload["key"],str) or payload["key"] not in {"spike_threshold", "negative_import_threshold", "reserve_blocks", "sell_cutoff", "ac_cutoff_minutes", "ac_schedule_rules", "charger_a", "ev_factor", "kwh_per_soc"}: return False
+        if not isinstance(payload["key"],str) or payload["key"] not in {"spike_threshold", "negative_import_threshold", "reserve_blocks", "sell_cutoff", "ac_cutoff_minutes", "ac_schedule_rules", "ev_schedule_rules", "charger_a", "ev_factor", "kwh_per_soc"}: return False
         if payload["key"]=="reserve_blocks":
             blocks=payload["value"]
             return isinstance(blocks,list) and len(blocks)==3 and all(isinstance(b,dict) and set(b)=={"start_local","reserve_soc"}
                 and isinstance(b["start_local"],str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",b["start_local"])
                 and type(b["reserve_soc"]) in (int,float) and 2<=b["reserve_soc"]<=40 for b in blocks)
         if payload["key"]=="ac_schedule_rules": return isinstance(payload["value"],list) and len(payload["value"])<=20
+        if payload["key"]=="ev_schedule_rules":
+            NativeDashboardRuntime._ev_schedule_parse(payload["value"])
+            return True
         if payload["key"]=="sell_cutoff":
             v=payload["value"]
             return type(v) in (int,float) and isfinite(float(v)) and 0<=float(v)<=100
@@ -234,10 +238,24 @@ def _valid_payload(action: str, payload: object) -> bool:
     except (KeyError,TypeError,ValueError,OverflowError): return False
 
 
+def ev_start_options(now: float, zone) -> tuple[list[dict[str,str]], str]:
+    """Return valid 15-minute EV starts with the minimum three-minute lead."""
+    now=float(now)
+    first=ceil((now+180.0)/900.0)*900
+    latest=int((now+24*3600)//900)*900
+    current=datetime.fromtimestamp(now,zone)
+    options=[]
+    for stamp_value in range(first,latest+1,900):
+        moment=datetime.fromtimestamp(stamp_value,zone)
+        day="Today" if moment.date()==current.date() else "Tomorrow"
+        options.append({"value":moment.isoformat(),"label":f"{day} {moment:%H:%M} {moment.tzname()}"})
+    return options,options[0]["value"] if options else ""
+
+
 def dashboard_html(csrf: str) -> bytes:
     # Token is URL-safe random text supplied by the app process.
     token = json.dumps(csrf)
-    page = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>TYN Power Controller</title>
+    page = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>TYN Power Controller 1.1.0</title>
 <style>
 :root{--accent:#e68432;--bg:#111820;--panel:#1a242d;--line:#34414c;--text:#eef3f6;--muted:#aab7c0;--ok:#6ed3aa;--warn:#f0bb64;--bad:#ed8175}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header{position:sticky;top:0;z-index:3;background:#111820ed;border-bottom:1px solid var(--line);padding:12px max(16px,calc((100% - 1240px)/2));backdrop-filter:blur(10px)}.brand{display:flex;gap:12px;align-items:center}.mark{width:12px;height:28px;border-radius:6px;background:var(--accent)}h1{font-size:19px;margin:0}small,.muted{color:var(--muted)}nav{display:flex;gap:7px;overflow:auto;padding:11px 0 1px}nav a{min-height:40px;display:flex;align-items:center}.panel{display:none}.panel.active{display:block}.stale-banner{border:1px solid var(--warn);margin:0 0 12px}.hero-grid .hero-observation,.hero-grid .hero-advice{min-height:138px}.measured-grid .value{font-size:24px}.chart{touch-action:pan-x pan-y}nav a{color:var(--muted);text-decoration:none;padding:7px 10px;border:1px solid transparent;border-radius:9px;white-space:nowrap}nav a:hover,nav a.active{color:var(--text);border-color:var(--line);background:var(--panel)}main{max-width:1240px;margin:auto;padding:16px}section{scroll-margin-top:120px;margin:0 0 22px}.section-title{display:flex;align-items:end;justify-content:space-between;margin:0 0 10px}h2{font-size:17px;margin:0}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.card{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px;min-width:0}.card.wide{grid-column:span 2}.card.full{grid-column:1/-1}.label{font-size:12px;color:var(--muted);margin-bottom:5px}.value{font-size:19px;font-weight:700;overflow-wrap:anywhere}.detail{font-size:12px;color:var(--muted);margin-top:4px}.status{display:inline-flex;align-items:center;gap:6px}.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}button,select,input{font:inherit;color:inherit;background:#202c36;border:1px solid #465561;border-radius:8px;padding:8px 10px;max-width:100%}button{cursor:pointer}button.primary{background:var(--accent);border-color:var(--accent);color:#19130e;font-weight:700}button:disabled{opacity:.38;cursor:not-allowed;filter:saturate(.25)}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.row{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding:9px 0}.row:first-child{border:0;padding-top:0}.row:last-child{padding-bottom:0}.row .label{margin:0}.help{border-left:3px solid var(--accent);padding:8px 10px;background:#222b33;color:var(--muted);border-radius:0 8px 8px 0}.chart{width:100%;height:auto;display:block}.chart-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}.formgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.formgrid label{display:grid;gap:4px;font-size:12px;color:var(--muted)}.radio-set{border:1px solid var(--line);border-radius:9px;padding:8px;display:flex;gap:12px;flex-wrap:wrap}.radio-set label{display:flex;align-items:center;gap:6px}.radio-set input{width:auto}.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#27343e;border:1px solid #53636d;border-radius:10px;padding:10px 14px;z-index:5;display:none}.subnav{font-size:12px;color:var(--muted)}@media(max-width:800px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card.wide{grid-column:span 2}}@media(max-width:640px){body{padding-bottom:70px}header{position:sticky}nav{position:fixed;bottom:0;left:0;right:0;z-index:4;background:#111820f2;border-top:1px solid var(--line);border-bottom:0;padding:6px 8px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;backdrop-filter:blur(10px)}nav a{flex:1;justify-content:center;padding:7px 4px;font-size:12px;min-height:44px}.hero-grid .hero-observation,.hero-grid .hero-advice{grid-column:span 2}.measured-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.measured-grid .card.full{grid-column:span 2}main{padding:12px}.grid{grid-template-columns:minmax(0,1fr);gap:8px}.measured-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card,.card.wide,.card.full{grid-column:1;padding:11px}.measured-grid > .card:not(.full){grid-column:auto}.measured-grid .card.full{grid-column:span 2}.formgrid{grid-template-columns:minmax(0,1fr)}.section-title{align-items:flex-start;gap:6px;flex-direction:column}header{padding:10px 12px}.chart{height:auto}}
 [hidden]{display:none!important}
@@ -311,35 +329,44 @@ main{padding-bottom:126px}
 .actions{gap:0}.actions>*{margin:3px 6px 3px 0}
 #authority .actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #authority .actions>*{margin:0}
+.weekly-ev-row{display:grid;grid-template-columns:minmax(60px,.55fr) minmax(150px,1fr) minmax(130px,.8fr);gap:12px;align-items:end;padding:8px 0;border-bottom:1px solid var(--line)}
+.weekly-ev-row label.inline{align-self:center}
+@media(max-width:640px){.weekly-ev-row{grid-template-columns:1fr 1fr}.weekly-ev-row label.inline{grid-column:1/-1}}
 @media(max-height:500px) and (orientation:landscape){#plot{scroll-margin-top:0}}
 
-</style></head><body><header><div class="brand"><div class="mark"></div><div><h1>TYN Power Controller</h1><small id="subtitle">Loading app-owned state…</small></div><span id="link-status">Connecting</span></div><nav aria-label="App sections"><a href="#overview" data-panel="overview">Overview</a><a href="#plans" data-panel="plans">EV &amp; AC</a><a href="#reserve" data-panel="reserve">Controls</a><a href="#health" data-panel="health">Diagnostics</a></nav></header><main>
+</style></head><body><header><div class="brand"><div class="mark"></div><div><h1>TYN Power Controller 1.1.0</h1><small id="subtitle">Loading app-owned state…</small><span id="link-status">Connecting</span></div></div><nav aria-label="App sections"><a href="#overview" data-panel="overview">At home</a><a href="#workspace" data-panel="workspace">Plan</a><a href="#plans" data-panel="plans">EV &amp; AC</a><a href="#reserve" data-panel="reserve">Controls</a><a href="#settings" data-panel="settings">Settings</a><a href="#health" data-panel="health">Diagnostics</a></nav></header><main>
 <div class="notice" id="notice" hidden><span id="result" role="status"></span><button id="dismiss" aria-label="Dismiss message">×</button></div><div id="stale-banner" class="help stale-banner" role="alert" hidden></div>
 <section id="overview" class="panel active"><div class="section-title"><h2>Right now</h2><span id="asof" class="subnav"></span></div><div class="grid hero-grid"><article class="card wide hero-advice"><div class="label" id="hero-label">Controller now</div><div id="preview" class="value">Waiting</div><div id="preview-detail" class="detail">No command is implied by a preview.</div></article><article class="card wide"><div class="label">Current confirmed Amber pair</div><div id="market" class="value">Unconfirmed</div><div id="market-detail" class="detail">No coherent current pair</div></article><article class="card full"><div class="label">Up next</div><div id="next-plan" class="value">No upcoming change published</div><div id="next-detail" class="detail">Only verified upcoming changes or preview expiry are shown.</div></article></div>
-<div class="grid measured-grid"><article class="card"><div class="label">Solar</div><div id="solar-value" class="value">Unavailable</div><div id="solar-detail" class="detail"></div></article><article class="card"><div class="label">Home</div><div id="home-value" class="value">Unavailable</div><div id="home-detail" class="detail"></div></article><article class="card"><div class="label">Battery</div><div id="battery-value" class="value">Unavailable</div><div id="battery-detail" class="detail"></div></article><article class="card"><div class="label">Grid</div><div id="grid-value" class="value">Unavailable</div><div id="grid-detail" class="detail"></div></article></div><div class="section-title"><div id="plant" class="subnav"></div><a href="#reserve" data-jump="reserve">Open controls</a></div><div class="section-title"><h2>Energy &amp; prices</h2><span class="subnav">Australia/Sydney · actual history and covered forecast</span></div><article class="card full"><div id="rotate" class="help">Rotate to landscape to view the 30-hour chart</div><div id="plot"><div id="chart-unavailable" class="detail" hidden></div><div class="chart-title">1 · Signed power balance <span>kW · supply above zero / use below zero · SOC %</span></div><svg id="chart-balance" class="chart" viewBox="0 0 960 260" role="img" aria-label="Signed stacked power balance and state of charge"></svg><div class="chart-title">2 · Market and grid flow <span>grid power kW · price ¢/kWh</span></div><svg id="chart-market" class="chart" viewBox="0 0 960 240" role="img" aria-label="Buy and feed-in prices with signed grid power"></svg><div id="flow-status" class="detail">Measured grid flow · current planned dispatch · forecast physical grid flow (not scheduled trades).</div><div id="price-history-status" class="detail">Historical price coverage is not available until confirmed pairs are recorded.</div><div class="chart-legend"><span><i class="swatch incomplete" style="--swatch:#d7dce0"></i>Partial measured bin · missing stream</span><span><i class="swatch fill" style="--swatch:#e68432"></i>Solar supply</span><span><i class="swatch fill" style="--swatch:#f07f78"></i>ESS discharge</span><span><i class="swatch fill" style="--swatch:#b699e9"></i>Grid import</span><span><i class="swatch" style="--swatch:#9e7dcb"></i>Measured zero grid flow · line</span><span><i class="swatch fill" style="--swatch:#47b99a"></i>House load</span><span><i class="swatch fill" style="--swatch:#f07f78"></i>ESS charge</span><span><i class="swatch fill" style="--swatch:#d9ca55"></i>Grid export</span><span><i class="swatch fill" style="--swatch:#c5a4ec"></i>Forecast SOC · shaded %</span><span><i class="swatch" style="--swatch:#c5a4ec"></i>Measured SOC · solid line</span><span><i class="swatch dashed" style="--swatch:#f2c35f"></i>Reserve / glide · dashed %</span><span><i class="swatch" style="--swatch:#b699e9"></i>Buy price · solid actual / dashed forecast</span><span><i class="swatch" style="--swatch:#d9ca55"></i>FiT · solid actual / dashed forecast</span><span><i class="swatch outline" style="--swatch:#fff"></i>Current planned dispatch outline</span><span><i class="swatch dashed" style="--swatch:#fff"></i>NOW</span></div><div class="help">Chart 1 stacks measured and forecast supply above zero and use below zero; solid history and translucent forecast bars preserve the distinction. A slash marks a measured bin with a missing stream; available values remain visible and no missing value is filled. Chart 2 shows measured grid flow, current planned dispatch and forecast physical grid flow (not scheduled trades). A true zero remains visible; unavailable intervals remain gaps. Price · ¢/kWh below $1, dollars otherwise.</div></div></div></article>
-<div class="section-title"><h2>Why this recommendation?</h2><span class="subnav">Physical quantities are not sale instructions</span></div><div class="grid"><article class="card wide"><div class="label">Vo quantities</div><div id="quantities"></div></article><article class="card wide"><div class="label">Current Va decision</div><div id="value-plan"></div></article><article class="card full"><div class="label">Controller decision record</div><div id="decision" class="value">Unavailable</div><div id="decision-detail" class="detail">No verified device state is implied by this record.</div></article></div></section>
+<div class="grid measured-grid"><article class="card"><div class="label">Solar</div><div id="solar-value" class="value">Unavailable</div><div id="solar-detail" class="detail"></div></article><article class="card"><div class="label">Home</div><div id="home-value" class="value">Unavailable</div><div id="home-detail" class="detail"></div></article><article class="card"><div class="label">Battery</div><div id="battery-value" class="value">Unavailable</div><div id="battery-detail" class="detail"></div></article><article class="card"><div class="label">Grid</div><div id="grid-value" class="value">Unavailable</div><div id="grid-detail" class="detail"></div></article></div><div class="section-title"><div id="plant" class="subnav"></div><a href="#reserve" data-jump="reserve">Open controls</a></div><div class="section-title"><h2>Planning workspace</h2><a href="#workspace" data-jump="workspace">Open charts and quantities</a></div></section>
+<section id="workspace" class="panel" aria-labelledby="workspace-title"><div class="section-title"><h2 id="workspace-title">Plan</h2><span id="workspace-asof" class="subnav"></span></div><div class="section-title"><h2>Energy &amp; prices</h2><span class="subnav">Australia/Sydney · actual history and covered forecast</span></div><article class="card full"><div id="rotate" class="help">Rotate to landscape to view the 30-hour chart</div><div id="plot"><div id="chart-unavailable" class="detail" hidden></div><div class="chart-title">1 · Signed power balance <span>kW · supply above zero / use below zero · SOC %</span></div><svg id="chart-balance" class="chart" viewBox="0 0 960 260" role="img" aria-label="Signed stacked power balance and state of charge"></svg><div class="chart-title">2 · Market and grid flow <span>grid power kW · price ¢/kWh</span></div><svg id="chart-market" class="chart" viewBox="0 0 960 240" role="img" aria-label="Buy and feed-in prices with signed grid power"></svg><div id="flow-status" class="detail">Measured grid flow · current planned dispatch · forecast physical grid flow (not scheduled trades).</div><div id="price-history-status" class="detail">Historical price coverage is not available until confirmed pairs are recorded.</div><div class="chart-legend"><span><i class="swatch incomplete" style="--swatch:#d7dce0"></i>Partial measured bin · missing stream</span><span><i class="swatch fill" style="--swatch:#e68432"></i>Solar supply</span><span><i class="swatch fill" style="--swatch:#f07f78"></i>ESS discharge</span><span><i class="swatch fill" style="--swatch:#b699e9"></i>Grid import</span><span><i class="swatch" style="--swatch:#9e7dcb"></i>Measured zero grid flow · line</span><span><i class="swatch fill" style="--swatch:#47b99a"></i>House load</span><span><i class="swatch fill" style="--swatch:#f07f78"></i>ESS charge</span><span><i class="swatch fill" style="--swatch:#d9ca55"></i>Grid export</span><span><i class="swatch fill" style="--swatch:#c5a4ec"></i>Forecast SOC · shaded %</span><span><i class="swatch" style="--swatch:#c5a4ec"></i>Measured SOC · solid line</span><span><i class="swatch dashed" style="--swatch:#f2c35f"></i>Reserve / glide · dashed %</span><span><i class="swatch" style="--swatch:#b699e9"></i>Buy price · solid actual / dashed forecast</span><span><i class="swatch" style="--swatch:#d9ca55"></i>FiT · solid actual / dashed forecast</span><span><i class="swatch outline" style="--swatch:#fff"></i>Current planned dispatch outline</span><span><i class="swatch dashed" style="--swatch:#fff"></i>NOW</span></div><div class="help">Chart 1 stacks measured and forecast supply above zero and use below zero; solid history and translucent forecast bars preserve the distinction. A slash marks an incomplete measured bin. A true zero remains visible; unavailable intervals remain gaps. Price · ¢/kWh below $1, dollars otherwise.</div></div></div></article>
+<div class="section-title"><h2>Why this recommendation?</h2><span class="subnav">Physical quantities are not sale instructions</span></div><div class="grid"><article class="card wide"><div class="label">Vo quantities</div><div id="quantities"></div></article><article class="card wide"><div class="label">Current Va decision</div><div id="value-plan"></div></article><article class="card full"><div class="label">Decision and execution</div><div id="decision" class="value">Unavailable</div><div id="decision-detail" class="detail">No verified device state is implied by this record.</div></article></div></section>
 <section id="plans" class="panel" aria-labelledby="plans-title">
 <div class="edit-head"><div><h2 id="plans-title">EV &amp; AC</h2><p>Forecast only. These controls do not start a charger or air conditioner.</p><p id="plans-asof"></p></div><button data-refresh>Refresh</button></div>
 <div class="grid">
 <article class="card wide"><h3>EV session and plan</h3><div class="value" id="ev-session">—</div><div id="ev-detail" class="detail"></div>
 <div id="ev-plan-form" class="formgrid"></div><div id="ev-plan-methods" class="detail"></div><p id="ev-draft" class="help"></p>
 <div class="actions"><button data-action="ev_plan_stage" class="app-action">Stage EV plan</button><button data-action="ev_plan_commit" class="app-action primary">Commit forecast</button><button data-action="ev_plan_cancel" class="app-action">Cancel forecast</button></div>
-<details class="help"><summary>EV settings · calibration</summary><div id="ev-settings-fields"></div></details></article>
+ </article>
+<article class="card wide"><h3>Recurring EV forecast</h3><p class="detail">Optional · forecast only · no charger command. A committed one-off forecast takes precedence when it overlaps; metered sessions remain separate.</p><div id="ev-weekly-schedule"><p class="detail">Weekly EV forecast settings are unavailable.</p></div><div class="actions"><button data-action="settings_apply" class="app-action primary">Apply staged settings</button><button data-action="settings_restore" class="app-action">Discard staged settings</button><a href="#settings" data-jump="settings">Other configuration settings</a></div></article>
 <article class="card wide"><h3>AC forecast</h3><div id="ac-status" class="value"></div><div class="detail" id="ac-detail"></div><div id="ac-controls"></div>
-<details class="help"><summary>AC settings · cutoff and weekly schedule</summary><p id="ac-cutoff-expl"></p><div id="ac-settings-fields"></div></details></article>
-<article class="card full"><div id="plan-settings-note"></div><div class="actions"><a href="#reserve" data-jump="reserve">Review and apply staged settings in Controls</a></div></article>
+<p id="ac-cutoff-expl" class="detail"></p></article>
+<article class="card full"><div id="plan-settings-note"></div><div class="actions"><a href="#settings" data-jump="settings">Open configuration settings</a></div></article>
 </div></section>
 <section id="reserve" class="panel" aria-labelledby="reserve-title">
 <div class="edit-head"><div><h2 id="reserve-title">Controls</h2><p id="reserve-asof"></p></div><button data-refresh>Refresh</button></div>
 <div class="grid">
 <article class="card full" id="authority"><div><h3 id="control-status">Controller</h3><div id="control-readback" class="detail"></div><div id="control-reason" class="detail"></div></div>
 <div class="actions"><button data-action="release" class="app-action">Release &amp; disarm</button><button data-action="arm" class="app-action primary">Arm controller</button></div></article>
-<article class="card full"><h3>Manual dispatch</h3><div class="value" id="manual"></div><div id="manual-detail" class="detail"></div><div id="manual-controls" class="actions"></div><p class="detail">Standby, charge and export last 10 minutes. Self-consume stays selected until changed. Automatic restores controller decisions. Safety and confirmed price rules still apply.</p></article>
-<article class="card wide"><h3>Backup reserve</h3><div id="glide" class="value"></div><div id="glide-detail" class="detail"></div><div class="actions"><label class="inline"><input type="checkbox" id="glide-enable">Use reserve glide</label><button data-action="backup_glide" class="app-action">Stage glide</button></div><details class="help"><summary>Three scheduled reserve blocks</summary><div id="reserve-settings-fields"></div></details></article>
-<article class="card wide"><h3>Normal sell cutoff</h3><div id="cutoff" class="value"></div><div id="cutoff-detail" class="detail"></div><div class="field"><div id="cutoff-input"></div><button data-action="sell_cutoff" class="app-action">Stage cutoff</button></div></article>
-<article class="card wide"><h3>Price thresholds</h3><div class="detail">Enter dollars per kWh. For example, 0.05 means 5¢.</div><div id="threshold-settings"></div></article>
-<article class="card wide"><h3>Solar forecast options</h3><label class="inline"><input type="checkbox" id="shade">Shading correction</label><label class="inline"><input type="checkbox" id="adaptive">Adaptive correction</label><button data-action="pv_model" class="app-action">Stage forecast options</button></article>
-<article class="card full"><h3>Review settings</h3><div id="settings-content"></div><div class="actions"><button data-action="settings_apply" class="app-action primary">Apply validated draft</button><button data-action="settings_restore" class="app-action">Discard staged changes</button></div><p class="detail">Apply saves all staged settings, including EV and AC. Discard reloads active settings. Neither changes a committed EV plan.</p></article>
+<article class="card full"><h3>Manual dispatch</h3><div class="value" id="manual"></div><div id="manual-detail" class="detail"></div><div id="manual-controls" class="actions"></div><p class="detail">Standby, charge and export last 10 minutes. Self-consume stays selected until changed. Automatic restores controller decisions. Physical safety and authority rules still apply; manual profiles do not require confirmed economic prices.</p></article>
+<article class="card full"><h3>Active settings readback</h3><div id="active-settings"></div><div class="actions"><a href="#settings" data-jump="settings">Edit settings</a></div></article>
+</div></section>
+<section id="settings" class="panel" aria-labelledby="settings-title"><div class="edit-head"><div><h2 id="settings-title">Settings</h2><p>Stage each change, then apply the validated draft.</p><p id="settings-asof"></p></div><button data-refresh>Refresh</button></div><div class="grid">
+<article class="card wide"><h3>Backup reserve</h3><div class="detail">Three scheduled reserve blocks · Sydney time</div><div id="glide" class="value"></div><div class="actions"><label class="inline"><input type="checkbox" id="glide-enable">Use reserve glide</label><button data-action="backup_glide" class="app-action">Stage glide</button></div><div id="reserve-settings-fields"></div><div class="field"><div id="cutoff-input"></div><button data-action="sell_cutoff" class="app-action">Stage cutoff</button></div></article>
+<article class="card wide"><h3>Price thresholds</h3><p class="detail">Enter AUD per kWh; the UI steps in $0.01.</p><div id="threshold-settings"></div></article>
+<article class="card wide"><h3>Solar forecast</h3><label class="inline"><input type="checkbox" id="shade">Shading correction</label><p class="detail">Accounts for predictable site shading and solar-position losses in the generation forecast.</p><label class="inline"><input type="checkbox" id="adaptive">Adaptive correction</label><p class="detail">When recent qualified PV readings show the remaining forecast is optimistic, reduces it. If readings are not qualified, no adaptive correction is applied.</p><button data-action="pv_model" class="app-action">Stage forecast options</button></article>
+<article class="card wide"><h3>EV settings · calibration</h3><div id="ev-settings-fields"></div></article>
+<article class="card wide"><h3>AC settings · forecast input</h3><p class="detail">The forecast assumes the AC switches off at 07:30 each morning. Enter your usual morning switch-off time, whether automatic or manual (for example, when you wake up). Leave blank to use 07:30. This affects the forecast only; it does not control the AC.</p><div id="ac-settings-fields"></div></article>
+<article class="card full"><h3>Review and apply</h3><div id="settings-content"></div><div class="actions"><button data-action="settings_apply" class="app-action primary">Apply validated draft</button><button data-action="settings_restore" class="app-action">Discard staged changes</button></div><p class="detail">Applying settings does not change controller ARM or a committed EV forecast.</p></article>
 </div></section>
 <section id="health" class="panel"><div class="section-title"><h2>Diagnostics</h2><span class="subnav">Source quality, forecast readiness, timing and execution evidence</span></div><div class="grid"><article class="card"><div class="label">Plant input status</div><div id="health-status" class="value">—</div><div id="health-detail" class="detail">—</div></article><article class="card"><div class="label">Forecast readiness</div><div id="forecast-status" class="value">—</div><div id="forecast-detail" class="detail">—</div></article><article class="card"><div class="label">Input freshness</div><div id="freshness" class="value">—</div><div id="freshness-detail" class="detail">—</div></article><article class="card"><div class="label">Forecast options · draft</div><div id="pv-model" class="value">—</div><div id="pv-detail" class="detail">—</div></article><article class="card"><div class="label">Device readback</div><div id="readback" class="value">—</div><div id="readback-detail" class="detail">—</div></article><article class="card"><div class="label">Controller authority</div><div id="controller" class="value"></div><div class="detail" id="authority-note"></div><div id="dispatch" class="detail"></div><div id="release" class="value">—</div><a href="#reserve" data-jump="reserve">Open controls</a></article><article class="card full"><div class="label">Timing</div><div class="detail" id="browser-rendered"></div><div id="timing-detail" class="detail">No timing trace published.</div></article><article class="card full"><div class="label">Diagnostics</div><div id="diagnostics"></div></article></div></section>
 </main><script>
@@ -379,11 +406,14 @@ function localClock(value){if(!Number.isFinite(epoch(value)))return '—';const 
 function friendlyAction(value){const labels={SELF_CONSUME:'Self-consume',SAFE_FALLBACK:'Safe fallback',BUY:'Buy from grid',SELL:'Sell',RELEASE_PV:'Release solar export',RATION_ESS:'Reserve battery for load',REVIEW:'Review required'},text=String(value??'Unavailable').replace(/^Read-only preview(?: required)?:\s*/i,'').trim(),match=text.match(/(?:Intent\.)?(SELF_CONSUME|SAFE_FALLBACK|BUY|SELL|RELEASE_PV|RATION_ESS|REVIEW)/i);return match?labels[match[1].toUpperCase()]:text.replace(/_/g,' ')}
 function durationLabel(a,b){const minutes=(Date.parse(b)-Date.parse(a))/60000;if(!Number.isFinite(minutes)||minutes<0)return 'duration unavailable';return minutes>=60?`${(minutes/60).toFixed(1)} h`:`${Math.round(minutes)} min`}
 function elapsedMs(a,b){const x=Date.parse(a),y=Date.parse(b);return Number.isFinite(x)&&Number.isFinite(y)?Math.max(0,Math.round(y-x))+' ms':'—'}
-function renderStatus(s){const quantityOpen=all('#quantities details').map(x=>x.open);document.getElementById('stale-banner').hidden=true;document.getElementById('chart-unavailable').hidden=true;txt('subtitle',`${s.mode==='observe-only'?'Observe only':(s.controller?.arm_requested===true?(s.controller?.state==='Armed'?'ARM · Executor active':'ARM · SAFE'):(s.controller?.state||'Unknown'))} · Sydney`);txt('asof',`Updated ${time(s.as_of)}`);txt('controller',s.controller?.arm_requested===true?(s.controller?.state==='Armed'?'ARM · Executor active':'ARM · SAFE'):(s.controller?.state||'Unavailable'));txt('dispatch',human(s.controller?.reason));txt('authority-note',s.controller?.authority_note||'Device state is not inferred from controller status.');txt('plant',s.plant?.state||'Unavailable');const e=s.energy||{},b=s.battery||{},g=s.grid||{};txt('solar-value',e.pv_kw==null?'Unavailable':`${Number(e.pv_kw).toFixed(1)} kW`);txt('solar-detail',e.pv_status==='fresh'?'Current measured value':e.pv_status==='stale'?'Last measured value · stale':(e.pv_status||'Quality unavailable'));txt('home-value',e.load_kw==null?'Unavailable':`${Number(e.load_kw).toFixed(1)} kW`);txt('home-detail',e.load_status==='fresh'?'Current measured value':e.load_status==='stale'?'Last measured value · stale':(e.load_status||'Quality unavailable'));txt('battery-value',b.soc_percent==null?'SOC unavailable':`${Number(b.soc_percent).toFixed(0)}% SOC`);txt('battery-detail',Number.isFinite(b.soc_percent)&&Number.isFinite(b.capacity_kwh)&&b.capacity_kwh>0?`${(Number(b.soc_percent)*Number(b.capacity_kwh)/100).toFixed(2)} kWh stored · ${b.reserve_percent==null?'Reserve unavailable':`reserve ${Number(b.reserve_percent).toFixed(0)}%`} · glide ${b.glide_state||'unknown'}`:(b.reserve_percent==null?'Stored energy unavailable · reserve unavailable':`Stored energy unavailable · reserve ${Number(b.reserve_percent).toFixed(0)}% · glide ${b.glide_state||'unknown'}`));const gp=Number.isFinite(g.power_kw)?g.power_kw:null;txt('grid-value',gp==null?(g.state||'Unavailable'):`${gp>0?'+':''}${gp.toFixed(3)} kW ${gp>0?'import':gp<0?'export':'flow'}`);txt('grid-detail',`${g.state||'Grid state unavailable'} · ${g.power_status||'power unavailable'}${Number.isFinite(g.power_age_seconds)?` · ${Math.round(g.power_age_seconds)} s old`:''}`);renderNow(s);
+function renderStatus(s){const quantityOpen=all('#quantities details').map(x=>x.open);document.getElementById('stale-banner').hidden=true;document.getElementById('chart-unavailable').hidden=true;txt('subtitle',`${s.mode==='observe-only'?'Observe only':(s.controller?.arm_requested===true?(s.controller?.state==='Armed'?'ARM · Executor active':'ARM · SAFE'):(s.controller?.state||'Unknown'))} · Sydney`);txt('asof',`Updated ${time(s.as_of)}`);txt('workspace-asof',`Updated ${time(s.as_of)} · Australia/Sydney`);txt('controller',s.controller?.arm_requested===true?(s.controller?.state==='Armed'?'ARM · Executor active':'ARM · SAFE'):(s.controller?.state||'Unavailable'));txt('dispatch',human(s.controller?.reason));txt('authority-note',s.controller?.authority_note||'Device state is not inferred from controller status.');txt('plant',s.plant?.state||'Unavailable');const e=s.energy||{},b=s.battery||{},g=s.grid||{};txt('solar-value',e.pv_kw==null?'Unavailable':`${Number(e.pv_kw).toFixed(1)} kW`);txt('solar-detail',e.pv_status==='fresh'?'Current measured value':e.pv_status==='stale'?'Last measured value · stale':(e.pv_status||'Quality unavailable'));txt('home-value',e.load_kw==null?'Unavailable':`${Number(e.load_kw).toFixed(1)} kW`);txt('home-detail',e.load_status==='fresh'?'Current measured value':e.load_status==='stale'?'Last measured value · stale':(e.load_status||'Quality unavailable'));txt('battery-value',b.soc_percent==null?'SOC unavailable':`${Number(b.soc_percent).toFixed(0)}% SOC`);txt('battery-detail',Number.isFinite(b.soc_percent)&&Number.isFinite(b.capacity_kwh)&&b.capacity_kwh>0?`${(Number(b.soc_percent)*Number(b.capacity_kwh)/100).toFixed(2)} kWh stored · ${b.reserve_percent==null?'Reserve unavailable':`reserve ${Number(b.reserve_percent).toFixed(0)}%`} · glide ${b.glide_state||'unknown'}`:(b.reserve_percent==null?'Stored energy unavailable · reserve unavailable':`Stored energy unavailable · reserve ${Number(b.reserve_percent).toFixed(0)}% · glide ${b.glide_state||'unknown'}`));const gp=Number.isFinite(g.power_kw)?g.power_kw:null;txt('grid-value',gp==null?(g.state||'Unavailable'):`${gp>0?'+':''}${gp.toFixed(3)} kW ${gp>0?'import':gp<0?'export':'flow'}`);txt('grid-detail',`${g.state||'Grid state unavailable'} · ${g.power_status||'power unavailable'}${Number.isFinite(g.power_age_seconds)?` · ${Math.round(g.power_age_seconds)} s old`:''}`);renderNow(s);
 el('quantities').innerHTML=quantities(s.vo?.quantities||{})+(Object.keys(s.vo?.quantities||{}).length?'':'<div class="detail">Vo/Va quantities unavailable</div>');all('#quantities details').forEach((x,i)=>{x.open=quantityOpen[i]===true})
 const va=s.va||{},assessment=s.va_assessment||{},market=s.market||{};const assessed=assessment.status==='evaluated'&&assessment.current===true;const neutral=assessed&&va.action==='self_consume'&&va.reason_code==='neutral_no_supported_economic_action';const quantity=assessed&&count(va.quantity_kwh)?`${Number(va.quantity_kwh).toFixed(2)} kWh`:assessed?'Quantity unavailable':'Not evaluated';const confirmedPrices=market.confirmed===true&&count(market.import_aud_kwh)&&count(market.export_aud_kwh)?`Buy ${fmtPrice(market.import_aud_kwh)} · Feed-in ${fmtPrice(market.export_aud_kwh)}`:'Unavailable · no current confirmed pair';
-el('value-plan').innerHTML=[row(assessed?'Current decision':'Va status',assessed?human(va.action):(assessment.label||'Not evaluated')),row('Quantity',quantity,assessed&&va.deadline?`Deadline ${localClock(va.deadline)}`:''),row('Current confirmed prices',confirmedPrices)].join('')
-chart(s.history,s.timeline,Date.parse(s.as_of)/1000,s.reserve_schedule||[],s.battery?.soc_percent,s.battery?.reserve_percent);txt('flow-status','Measured grid flow · current planned dispatch · forecast physical grid flow (not scheduled trades).');const hist=s.history?.prices||[];txt('price-history-status',hist.length?'Measured confirmed price history; genuine coverage gaps are left empty.':'Historical price history unavailable · no confirmed pairs in this window.');
+const noArm=s.controller?.arm_requested!==true,preview=s.read_only_preview||{},previewDecision=preview.vo_va?.decision||{},previewCurrent=noArm&&!pending(s)&&preview.status==='available'&&epoch(preview.valid_until_local||preview.valid_until)>epoch(s.as_of)
+const visibleDecision=pending(s)?'SAFE pending · no economic intent is active':previewCurrent?human(previewDecision.intent||'No selection'):assessed?human(va.action):(assessment.label||'Not evaluated')
+const visibleQuantity=pending(s)?'Not applicable':previewCurrent?(count(previewDecision.quantity_kwh)?Number(previewDecision.quantity_kwh).toFixed(2)+' kWh':'Quantity unavailable'):quantity
+el('value-plan').innerHTML=[row(pending(s)?'Execution':previewCurrent?'Read-only advisory':assessed?'Current Va decision':'Va status',visibleDecision,previewCurrent?join(previewDecision.explanation||preview.reason,'No actuator profile is active'):''),row('Quantity',visibleQuantity,previewCurrent?'Preview only':assessed&&va.deadline?`Deadline ${localClock(va.deadline)}`:''),row('Current confirmed prices',confirmedPrices)].join('')
+if(panel==='workspace')chart(s.history,s.timeline,Date.parse(s.as_of)/1000,s.reserve_schedule||[],s.battery?.soc_percent,s.battery?.reserve_percent);txt('flow-status','Measured grid flow · current planned dispatch · forecast physical grid flow (not scheduled trades).');const hist=s.history?.prices||[];txt('price-history-status',hist.length?'Measured confirmed price history; genuine coverage gaps are left empty.':'Historical price history unavailable · no confirmed pairs in this window.');
 const model=s.forecast_model||{};
 const adj=model.pv_adjustment||null;const adjustText=adj?`P50 ${adj.raw_p50_kw==null?'—':Number(adj.raw_p50_kw).toFixed(2)+' kW'} · shade factor ${adj.shade_factor==null?'—':Number(adj.shade_factor).toFixed(3)} · adaptive ${adj.adaptive_active?'active '+(Number(adj.adaptive_reduction)*100).toFixed(0)+'%':'not applied'} · ${adj.adaptive_qualification||'qualification unknown'} · effective ${adj.effective_pv_kw==null?'—':Number(adj.effective_pv_kw).toFixed(2)+' kW'}`:'';const ast=model.adaptive_state||{};const astText=`Geometry ${model.site_geometry||'unavailable'} · selected ${ast.selected_model||'model unavailable'} · issue ${time(ast.source_issue_at)} · state ${ast.state_at||'—'} · generation ${ast.generated_at||'—'} · last bin ${ast.last_accepted_bin_at||'—'} · correction ${ast.correction_percent==null?'—':Number(ast.correction_percent).toFixed(1)+'%'} · persistence ${ast.persistence_minutes==null?'—':ast.persistence_minutes+' min'} · reason ${ast.source_reason||ast.qualification||'—'}`;txt('pv-model',`Shading ${model.shading==null?'—':model.shading?'on':'off'} · adaptive ${model.adaptive==null?'—':model.adaptive?'on':'off'}`);txt('pv-detail',[model.detail,adjustText,astText].filter(Boolean).join(' · '));txt('health-status',s.health?.status||'Unavailable');txt('health-detail',s.health?.detail||'');txt('forecast-status',s.forecast_readiness?.status||'Unavailable');txt('forecast-detail',s.forecast_readiness?.detail||'');txt('freshness',s.health?.freshness||'Unavailable');txt('freshness-detail',s.health?.source_detail||'');txt('readback',s.dispatch?.readback||'Unavailable');txt('readback-detail',observed(s));txt('release',pending(s)?'SAFE pending':s.controller?.arm_requested===true?'ARM intent retained · executor '+(s.controller?.state==='Armed'?'active':'SAFE'):join(s.controller?.state,human(s.controller?.reason)));const tr=s.timing||{},pair=tr.confirmed_pair||{},vo=tr.vo_precompute||{},vaTiming=tr.va_resolve||{},adv=tr.advisory_published||{};txt('timing-detail',`Amber pair arrival ${sydneyTime(pair.last_leg_received_at)||'not observed'} · confirmed pair ${sydneyTime(pair.pair_observed_at)||'—'} · pair confirmation elapsed ${elapsedMs(pair.last_leg_received_at,pair.pair_observed_at)} · Vo ready ${sydneyTime(vo.completed_at)||'not recorded'}${vo.duration_ms==null?'':` · elapsed ${vo.duration_ms} ms (${vo.status})`} · Va execution ${sydneyTime(vaTiming.completed_at)||'not recorded'}${vaTiming.duration_ms==null?'':` · elapsed ${vaTiming.duration_ms} ms (${vaTiming.status})`} · ${s.mode==='observe-only'?`advisory published ${time(adv.published_at,'Not published')}${adv.duration_ms==null?'':` · elapsed ${adv.duration_ms} ms`}`:`executor verification ${sydneyTime(s.execution?.verified_at)||'not recorded'}`} · Australia/Sydney. Browser rendering is separate from Va execution time.`);const alternatives=assessed?[row('Raw decision rationale',va.reason??'Unavailable · no rationale recorded'),row('Va hedge comparison',va.hedge_summary??(neutral?'Not applicable':'Unavailable · no comparison recorded')),row('Va wait comparison',va.waiting_comparison??(neutral?'Not applicable':'Unavailable · no comparison recorded'))].join(''):'';const chartAge=(s.chart_projection||'').match(/last completed (\d+) ago/);const projectionDetail=chartAge?(s.chart_projection||'').replace(/last completed \d+ ago/,`last completed ${Number(chartAge[1])<60?chartAge[1]+' s':Math.floor(Number(chartAge[1])/60)+' min'} ago`):(s.chart_projection||'Projection details unavailable');const priceCoverage=hist.length?`${hist.length} measured confirmed intervals; gaps remain empty.`:'No confirmed price intervals recorded in the chart window.';document.getElementById('diagnostics').innerHTML=alternatives+row('Chart projection',projectionDetail)+row('Price history coverage',priceCoverage)+(s.diagnostics||[]).map(x=>row(x.name,x.state,x.detail)).join('')||'<span class="muted">No diagnostics published.</span>';
 }
@@ -405,8 +435,11 @@ function human(k){return names[k]||friendlyAction(k)}
 function observed(s){
   if(s.mode==='observe-only')return 'Observe only · no device readback'
   const r=s.dispatch?.readback_snapshot,f=r?.fields
-  if(!f?.mode||!Number.isFinite(epoch(r.observed_at)))return 'Device readback unavailable'
-  return join('Last read '+human(f.mode),count(f.export)?'export limit '+f.export+' kW':'limit unknown',time(r.observed_at))
+  if(!f?.mode)return 'Device readback unavailable'
+  const at=typeof r.observed_at==='string'?time(r.observed_at):''
+  if(s.execution?.stage==='safe_pending')return 'Final SAFE readback pending · cached fields are historical'
+  return s.controller?.arm_requested!==true?join(s.execution?.stage==='safe_verified'?'Historical SAFE readback snapshot':'Historical cached device snapshot · no SAFE claim',human(f.mode),count(f.export)?'export limit '+f.export+' kW':'limit unknown',at,'Not a live readback'):
+    join('Device readback · '+human(f.mode),count(f.export)?'export limit '+f.export+' kW':'limit unknown',at)
 }
 function pending(s){
   return s.dispatch?.safety_pending===true||s.controller?.safety_pending===true||/pending/i.test([s.dispatch?.release_state,s.controller?.reason].join(' '))
@@ -421,15 +454,20 @@ function renderNow(s){
   showPair(s)
   const obs=s.mode!=='commissioning',ctrl=s.controller||{},rec=s.decision||{},assessment=s.va_assessment||{status:'unresolved',label:'No current Va evaluation'},snap=epoch(s.as_of)
   const current=assessment.status==='evaluated'&&assessment.current===true
-  const pr=obs?(s.read_only_preview||{}):{},advEnd=pr.valid_until_local||pr.valid_until
+  const pr=(obs||ctrl.arm_requested!==true)?(s.read_only_preview||{}):{},advEnd=pr.valid_until_local||pr.valid_until
   const forecast=pr.vo_va||{},activePreview=pr.status==='available'&&epoch(advEnd)>snap
   const manual=s.manual?.mode,reason=human(ctrl.reason||'Waiting for controller')
   let title,detail
   if(obs){
-    title=current?'Va · '+(assessment.label||human(rec.action)):assessment.label||'No current Va evaluation'
-    detail=join(assessment.reason,assessment.evaluated_at?'Evaluated '+localClock(assessment.evaluated_at):null,
-      activePreview&&assessment.status==='unresolved'?(forecast.decision?.explanation||pr.reason):null,
-      'Read only · no command sent')
+    title=activePreview?'Read-only preview · '+human(forecast.decision?.intent||'No selection'):current?'Va · '+(assessment.label||human(rec.action)):assessment.label||'No current Va evaluation'
+    detail=activePreview?join(forecast.decision?.explanation||pr.reason,pr.valid_until_local?'Preview until '+localClock(pr.valid_until_local):'','Read only · no active actuator profile'):
+      join(assessment.reason,assessment.evaluated_at?'Evaluated '+localClock(assessment.evaluated_at):null,'Read only · no command sent')
+  }else if(pending(s)){
+    title='SAFE release pending';detail=join('Final SAFE readback is unverified','No economic intent is active')
+  }else if(ctrl.arm_requested!==true){
+    const preview=s.read_only_preview||{},previewDecision=preview.vo_va?.decision||{},valid=preview.status==='available'&&epoch(preview.valid_until_local||preview.valid_until)>snap
+    title=valid?'Read-only preview · '+human(previewDecision.intent||'No selection'):'Disarmed'
+    detail=join(valid?(previewDecision.explanation||preview.reason):preview.reason,'Operator DISARM',s.execution?.stage==='safe_pending'?'Final SAFE readback pending':s.execution?.stage==='safe_verified'?'SAFE verified at last transition':'Device SAFE not confirmed','Advisory only · not an active actuator profile')
   }else{
     title=pending(s)?'SAFE pending':ctrl.arm_requested===true&&ctrl.state!=='Armed'?'ARM · SAFE':ctrl.arm_requested===true&&manual&&manual!=='auto'?'ARM · Selected · '+human(manual):ctrl.state==='Armed'?'ARM · '+(manual&&manual!=='auto'?'Selected · '+human(manual):reason):'Disarmed'
     detail=join('Operator '+(ctrl.arm_requested===true?'ARM':'DISARM'),reason,observed(s))
@@ -437,11 +475,12 @@ function renderNow(s){
   txt('hero-label',obs?'Current Va status · observe only':'Controller / executor status')
   txt('preview',title);txt('preview-detail',detail)
   const assessmentLabel=assessment.label||'No current Va evaluation'
-  txt('decision',current?human(rec.action):assessmentLabel)
+  const disarmedPreview=ctrl.arm_requested!==true?(s.read_only_preview||{}):{},disarmedValid=ctrl.arm_requested!==true&&!pending(s)&&disarmedPreview.status==='available'&&epoch(disarmedPreview.valid_until_local||disarmedPreview.valid_until)>snap,previewIntent=disarmedPreview.vo_va?.decision?.intent
+  txt('decision',disarmedValid?'Read-only preview · '+human(previewIntent||'No selection'):current?human(rec.action):assessmentLabel)
   const slotText=assessment.slot_start?`Slot ${localClock(assessment.slot_start)}${assessment.slot_end?' – '+localClock(assessment.slot_end):''}`:null
   const evaluatedText=assessment.evaluated_at?'Evaluated '+localClock(assessment.evaluated_at):null
   const previousText=assessment.previous?`Previous: ${human(assessment.previous.action)} at ${localClock(assessment.previous.evaluated_at||assessment.previous.slot_start)}`:null
-  txt('decision-detail',join(assessment.reason,slotText,evaluatedText,previousText,`Executor: ${s.execution?.label||'status unavailable'} · ${s.execution?.readback||'readback unavailable'}`))
+  txt('decision-detail',pending(s)?'SAFE release pending · no economic intent is active':disarmedValid?join(disarmedPreview.vo_va?.decision?.explanation||disarmedPreview.reason,disarmedPreview.valid_until_local?'Preview until '+localClock(disarmedPreview.valid_until_local):'', 'Advisory only · no active actuator profile'):join(assessment.reason,slotText,evaluatedText,previousText,`Executor: ${s.execution?.label||'status unavailable'} · ${s.execution?.readback||'readback unavailable'}`))
   const rt=s.next_action?.reserve_transition,events=[]
   if(rt&&count(rt.reserve_percent)&&epoch(rt.at)>snap)events.push([epoch(rt.at),'Reserve '+rt.reserve_percent+'% at '+localClock(rt.at),'Next change from active persisted reserve schedule'])
   if(!obs&&epoch(s.manual?.expires_at)>snap)events.push([epoch(s.manual.expires_at),'Manual selection expires '+localClock(s.manual.expires_at),'The controller will reassess its conditions.'])
@@ -476,7 +515,9 @@ function fields(list){
    const rules=JSON.parse(f.value)
    return '<div id="rules">'+rules.map(ruleEditor).join('')+'</div><div class="actions"><button id="add-rule">Add period</button><button class="app-action" data-action="settings_stage" data-setting-key="ac_schedule_rules">Stage weekly schedule</button></div>'
   }
-  return '<div class="field">'+input(f.label,'data-setting-key="'+esc(f.key)+'"',f.type||'number',f.value,(f.enabled?'':'disabled ')+(bounds[f.key]||'')+(f.type==='time'?'':' step="any"'))+'<button aria-label="Stage '+esc(f.label)+'" class="app-action" data-action="settings_stage" data-setting-key="'+esc(f.key)+'">Stage</button></div>'
+  const steps={ev_factor:'0.01',kwh_per_soc:'0.01',spike_threshold:'0.01',negative_import_threshold:'0.01',charger_a:'1'}
+  const step=steps[f.key]||(f.type==='time'?'':'any')
+  return '<div class="field">'+input(f.label,'data-setting-key="'+esc(f.key)+'"',f.type||'number',f.value,(f.enabled?'':'disabled ')+(bounds[f.key]||'')+(step!==''?' step="'+step+'"':''))+'<button aria-label="Stage '+esc(f.label)+'" class="app-action" data-action="settings_stage" data-setting-key="'+esc(f.key)+'">Stage</button></div>'
  }).join('')
 }
 function ruleEditor(x){
@@ -501,11 +542,11 @@ function evValues(){
  const method=one('#ev-plan-form input:checked')?.value, start_iso=evField('start_iso')?.value
  if(!method||!start_iso)throw Error('Select a method and future Sydney start.')
  const soc=method==='SOC',start_soc=soc?num(evField('start_soc')):null,target_soc=soc?num(evField('target_soc')):null,duration_hours=soc?null:num(evField('duration_hours'))
- if(soc&&!(start_soc<target_soc))throw Error('Target SOC must exceed start SOC.')
+ if(soc&&!(start_soc<target_soc))throw Error('Target EV SoC must exceed start EV SoC.')
  return {method,start_iso,start_soc,target_soc,duration_hours}
 }
 function evSummary(x){
- return x?join(localClock(x.start_iso),x.method==='SOC'?x.start_soc+'% to '+x.target_soc+'%':x.duration_hours+' hours'):'No plan staged in this view.'
+ return x?join(localClock(x.start_iso),x.method==='SOC'?x.start_soc+'% EV SoC to '+x.target_soc+'% EV SoC':x.duration_hours+' hours'):'No plan staged in this view.'
 }
 function buildPlans(s){
  const ev=s.ev||{},ac=s.ac||{},set=s.settings||{}
@@ -523,33 +564,49 @@ function buildPlans(s){
  txt('ac-status',join(ac.status,ac.phase?'Metered phase '+ac.phase:''))
  const acWindows=join(ac.weather_errors,...(ac.schedule_windows||[]).map(x=>join(localClock(x.start)+' to '+localClock(x.end),x.mode,count(x.kw)?x.kw+' kW':'')))
  txt('ac-detail',acWindows||(ac.status==='Weather blocked'?'AC forecast unavailable':ac.status==='Forecast / schedule'?'No AC forecast periods scheduled':'AC forecast status unavailable'))
- txt('ac-cutoff-expl','Current cutoff · '+(ac.cutoff_local||'unknown')+' Sydney')
- el('ac-controls').innerHTML=[['heat','Heating',ac.heating],['cool','Cooling',ac.cooling],['sustain','Sustain',ac.sustain]].map(([mode,label,on])=>
-  '<div class="intent"><strong>'+label+' · '+(on===true?'on':on===false?'off':'unknown')+'</strong><div class="actions">'+button('Turn '+label.toLowerCase()+(on?' off':' on'),'ac_control',{mode,enabled:!on},typeof on==='boolean')+button('Temporary '+label.toLowerCase(),'ac_manual_override',{mode,enabled:true})+'</div></div>').join('')+'<p class="detail">Temporary heating and cooling reset at 09:00 Sydney. Sustain resets at 17:00.</p>'
- el('ac-settings-fields').innerHTML=fields(set.ac_fields)
- el('ev-settings-fields').innerHTML=fields(set.ev_fields)
- txt('plan-settings-note','Settings draft · '+(set.draft_status||'unknown'))
+ el('ac-controls').innerHTML='<p class="detail">Today only · temporary forecast overrides</p>'+[['heat','Heating',ac.heating],['cool','Cooling',ac.cooling],['sustain','Sustain',ac.sustain]].map(([mode,label,on])=>
+  '<div class="intent"><strong>'+label+' · '+(on===true?'on':on===false?'off':'unknown')+'</strong><div class="actions">'+button(on?'Turn off today':'Turn on today','ac_manual_override',{mode,enabled:!on},typeof on==='boolean')+'</div></div>').join('')+'<p class="detail">Heating and cooling reset at 09:00 Sydney; sustain resets at 17:00.</p>'
+ const legacyPeriods=set.active?.ac_schedule_summary&&set.active.ac_schedule_summary!=='No configured forecast periods'?'Existing AC forecast periods remain configured and are read-only here.':'No persisted AC forecast periods are configured.'
+ txt('ac-cutoff-expl',join('Active morning switch-off assumption · '+(ac.cutoff_local||'unknown')+' Sydney. Forecast input only.',legacyPeriods))
+ const weekly=(set.fields||[]).find(f=>f.key==='ev_schedule_rules')
+ el('ev-weekly-schedule').innerHTML=weekly?weeklyEvEditor(weekly.value,set.active_ev_schedule_rules,s.forecast_model?.ev_schedule):'<p class="detail">Recurring EV forecast is unavailable in this backend snapshot.</p>'
+ txt('plan-settings-note','Configuration edits are in Settings. EV plan changes are separate.')
+}
+function weeklyEvEditor(value,active,diagnostic){
+ const days=['mon','tue','wed','thu','fri','sat','sun'],source=Array.isArray(value)?value:[]
+ if(source.length!==7||source.some((r,i)=>r.day!==days[i]))return '<p class="detail">Weekly EV forecast settings are unavailable or incomplete.</p>'
+ const readback=Array.isArray(active)&&active.length===7&&active.every((r,i)=>r.day===days[i])?active.map(r=>r.day.toUpperCase()+' '+(r.enabled?r.start_local+' · '+r.duration_hours+' h':'Off')).join(' / '):'Active applied schedule readback unavailable.'
+ const detail=diagnostic&&typeof diagnostic==='object'?diagnostic:{},occurrences=Number.isInteger(detail.occurrences_in_covered_horizon)&&detail.occurrences_in_covered_horizon>=0?detail.occurrences_in_covered_horizon:null,issues=Array.isArray(detail.issues)?detail.issues:[],overrides=Array.isArray(detail.overridden_occurrences)?detail.overridden_occurrences:[]
+ const issueText=issues.filter(x=>typeof x==='string').join(' · ')
+ const occurrenceText=join(occurrences===null?'Covered occurrence count unavailable':`${occurrences} covered recurring occurrence${occurrences===1?'':'s'}`,issueText)
+ const status=detail.status?String(detail.status):'Forecast occurrence status unavailable'
+ const overrideText=overrides.filter(x=>typeof x==='string').join(' · ')||'No overlapping one-off plan override reported.'
+ return '<div class="detail"><b>Applied schedule</b> · '+esc(readback)+'</div><div class="detail"><b>Forecast status</b> · '+esc(status)+'</div><div class="detail"><b>Covered occurrence</b> · '+esc(occurrenceText)+'</div><div class="detail"><b>One-off precedence</b> · '+esc(overrideText)+'</div><h4>Draft schedule</h4><div id="ev-weekly-rows">'+source.map(r=>'<div class="weekly-ev-row"><label class="inline"><input type="checkbox" data-ev-enabled="'+r.day+'" '+(r.enabled===true?'checked':'')+'> '+r.day.toUpperCase()+'</label>'+input('Start · Sydney','data-ev-start="'+r.day+'"','time',r.start_local,'step="900"')+input('Duration (h)','data-ev-duration="'+r.day+'"','number',r.duration_hours,'min="0.5" max="24" step="0.5"')+'</div>').join('')+'</div><button class="app-action" data-action="settings_stage" data-setting-key="ev_schedule_rules">Stage weekly EV forecast</button><p class="detail">Unchecking a day keeps its time and duration. Only covered forecast intervals are used.</p><p class="detail">Apply commits all staged Settings drafts. Discard restores all staged Settings values. Neither commands the charger.</p>'
 }
 function buildControls(s){
- const ctrl=s.controller||{},man=s.manual||{},set=s.settings||{},b=s.battery||{},m=s.forecast_model||{},g=b.glide_payload
- txt('control-status',join(s.mode==='observe-only'?'Observe only':'Operator '+(ctrl.arm_requested===true?'ARM':'DISARM'),ctrl.state==='Armed'?'Executor active':'Executor SAFE',pending(s)?'SAFE pending':''))
+ const ctrl=s.controller||{},man=s.manual||{},set=s.settings||{},b=s.battery||{},g=b.glide_payload
+ const executorState=pending(s)||s.execution?.stage==='safe_pending'?'SAFE pending':ctrl.arm_requested!==true&&ctrl.release_complete===true?'Observer only · executor and heartbeat inactive':ctrl.state==='Armed'?'Executor active':s.execution?.stage==='safe_verified'?'SAFE verified':'Executor SAFE unverified'
+ txt('control-status',join(s.mode==='observe-only'?'Observe only':'Operator '+(ctrl.arm_requested===true?'ARM':'DISARM'),executorState))
  txt('control-readback',observed(s))
  txt('control-reason',join(human(ctrl.reason),ctrl.arm_requested===true?'Operator ARM stays active while executor is in SAFE.':'',ctrl.authority_note))
  txt('manual',human(man.mode));txt('manual-detail',join('Selected profile',man.expires_at?'Expiry '+time(man.expires_at):'',ctrl.arm_requested!==true?'ARM before selecting a manual profile.':'Manual profiles use live physical safety and readback checks; Vo/Va prices are not required.'))
  const manualLabels={auto:'Automatic',self:'Self-consume',standby:'Standby',charge_pv:'Force Charge',export_pv:'Force Export'}
  el('manual-controls').innerHTML=['auto','self','standby','charge_pv','export_pv'].map(mode=>button(manualLabels[mode],'manual_dispatch',{mode})).join('')
  for(const x of all('#manual-controls button'))x.setAttribute('aria-pressed',String(JSON.parse(x.dataset.payload).mode===man.mode))
- txt('glide','Glide · '+(b.glide_state||'Unavailable'))
- txt('glide-detail',join(count(b.reserve_percent)?'Currently '+b.reserve_percent+'%':'','Schedule in Sydney time'))
+ el('active-settings').innerHTML=row('Backup reserve',set.active?.glide_enabled?'Glide enabled':'Scheduled reserve',set.active?.reserve_blocks?.map(x=>x.start_local+' · '+x.reserve_soc+'%').join(' / ')||'Schedule unavailable')+row('Normal sell cutoff',count(set.active?.sell_cutoff_percent)?set.active.sell_cutoff_percent+'%':'Unavailable')+row('Price thresholds',join(count(set.active?.spike_threshold)?'$'+Number(set.active.spike_threshold).toFixed(2):'Export unavailable',count(set.active?.negative_import_threshold)?'$'+Number(set.active.negative_import_threshold).toFixed(2)+' import':'Import unavailable'))+row('Solar forecast',join(set.active?.shading===true?'Shading correction on':set.active?.shading===false?'Shading correction off':'Shading unavailable',set.active?.adaptive===true?'Adaptive correction on':set.active?.adaptive===false?'Adaptive correction off':'Adaptive unavailable'))+row('EV calibration',join(count(set.active?.charger_a)?set.active.charger_a+' A':'',count(set.active?.ev_factor)?'Power '+Number(set.active.ev_factor).toFixed(2):'',count(set.active?.kwh_per_soc)?Number(set.active.kwh_per_soc).toFixed(2)+' kWh / 1% EV SoC':''))+row('Morning AC switch-off',set.active?.ac_cutoff_local||'Unavailable','Forecast input only')+row('AC forecast periods',set.active?.ac_schedule_summary||'Unavailable')
+}
+function buildSettings(s){
+ const set=s.settings||{},b=s.battery||{},m=s.forecast_model||{},g=b.glide_payload
+ txt('settings-asof',join('Snapshot '+time(s.as_of),'Edits stay local until each field is staged'))
+ txt('glide','Active glide · '+(set.active?.glide_enabled?'On':'Off'))
  el('glide-enable').checked=g?.enabled===true
  el('reserve-settings-fields').innerHTML=(set.reserve_blocks||[]).map((x,i)=>'<div class="pair">'+input('Block '+(i+1)+' start','data-block-start="'+i+'"','time',x.start_local)+input('Reserve (%)','data-block-reserve="'+i+'"','number',x.reserve_soc,'min="2" max="40" step="1"')+'</div>').join('')+'<button class="app-action" data-action="settings_stage" data-setting-blocks="1">Stage reserve schedule</button>'
- const cut=s.sell_cutoff?.soc
- txt('cutoff',count(cut)?Math.round(cut*100)+'% active':'Unavailable');txt('cutoff-detail','Enter a whole percentage from 0 to 100.')
- el('cutoff-input').innerHTML=input('Draft cutoff (%)','id="cutoff-value"','number',set.sell_cutoff_percent,'min="0" max="100" step="1"')
+ el('cutoff-input').innerHTML=input('Sell cutoff (%)','id="cutoff-value"','number',set.sell_cutoff_percent,'min="0" max="100" step="1"')
  el('shade').checked=m.shading===true;el('adaptive').checked=m.adaptive===true
- el('threshold-settings').innerHTML=fields(set.fields)
- el('settings-content').innerHTML=row('Draft',set.draft_status||'Unavailable','Saved revision '+(set.revision??'—'))+row('Last update',set.last_result||'—')+
- '<details class="help"><summary>Review full draft</summary>'+[...(set.fields||[]),...(set.ev_fields||[]),...(set.ac_fields||[])].map(f=>f.key==='ac_schedule_rules'?JSON.parse(f.value).map(x=>row(x.days.join(', '),x.mode+' · '+x.kw+' kW',x.start_local+' – '+x.end_local)).join('')||row('Weekly schedule','None'):row(f.label,f.value)).join('')+row('Glide',g?.enabled?'On':'Off',(set.reserve_blocks||[]).map(x=>x.start_local+' '+x.reserve_soc+'%').join(', '))+row('Cutoff',count(set.sell_cutoff_percent)?set.sell_cutoff_percent+'%':'—')+row('Shading / adaptive',[m.shading,m.adaptive].map(x=>typeof x==='boolean'?(x?'On':'Off'):'—').join(' / '))+'</details>'
+ el('threshold-settings').innerHTML=fields((set.fields||[]).filter(f=>f.key==='spike_threshold'||f.key==='negative_import_threshold'))
+ el('ev-settings-fields').innerHTML=fields(set.ev_fields)
+ el('ac-settings-fields').innerHTML=fields((set.ac_fields||[]).filter(f=>f.key==='ac_cutoff_minutes'))
+ el('settings-content').innerHTML='<b>Draft · '+esc(set.draft_status||'Unavailable')+'</b>'+row('Saved revision',set.revision??'—')+row('Last update',set.last_result||'—')+row('Active reserve',set.active?.reserve_blocks?.map(x=>x.start_local+' '+x.reserve_soc+'%').join(' / ')||'Unavailable')+row('Draft reserve',(set.reserve_blocks||[]).map(x=>x.start_local+' '+x.reserve_soc+'%').join(' / ')||'Unavailable')+row('Draft sell cutoff',count(set.sell_cutoff_percent)?set.sell_cutoff_percent+'%':'Unavailable')+row('Draft thresholds',(set.fields||[]).filter(f=>f.key==='spike_threshold'||f.key==='negative_import_threshold').map(f=>f.label+' '+Number(f.value).toFixed(2)).join(' · ')||'Unavailable')+row('Draft solar forecast',[m.shading,m.adaptive].map(x=>typeof x==='boolean'?(x?'On':'Off'):'Unavailable').join(' / '))
 }
 function payload(b){
  const a=b.dataset.action,k=b.dataset.settingKey
@@ -569,19 +626,44 @@ function payload(b){
   return {start_local,reserve_soc:num(one('[data-block-reserve="'+j+'"]'))}
  })}
  if(k){
+  if(k==='ev_schedule_rules')return {key:k,value:['mon','tue','wed','thu','fri','sat','sun'].map(day=>({day,enabled:one('[data-ev-enabled="'+day+'"]')?.checked===true,start_local:one('[data-ev-start="'+day+'"]')?.value||'',duration_hours:num(one('[data-ev-duration="'+day+'"]'))}))}
   if(k==='ac_schedule_rules')return {key:k,value:rules()}
   const x=one('input[data-setting-key="'+CSS.escape(k)+'"]')
   if(k==='ac_cutoff_minutes'){
-    if(!x?.value||!x.checkValidity())throw Error('Enter a valid cutoff time.')
+    if(!x?.value)return {key:k,value:450}
+    if(!x.checkValidity())throw Error('Enter a valid morning switch-off time.')
     const [h,m]=x.value.split(':').map(Number);return {key:k,value:h*60+m}
   }
   return {key:k,value:num(x)}
  }
  return JSON.parse(b.dataset.payload||'{}')
 }
-const pages=['overview','plans','reserve','health']
+const pages=['overview','workspace','plans','reserve','settings','health']
 let panel='',state=null,online=false,seq=0,writing=false,loading=false,stagedEV=null,edited=false
-const editable=()=>panel==='plans'||panel==='reserve'
+const editCache={},dirtyCache={}
+const editable=()=>panel==='plans'||panel==='settings'
+function editKey(x){if(x.id)return 'id:'+x.id;for(const a of ['data-key','data-setting-key','data-block-start','data-block-reserve','data-ev-enabled','data-ev-start','data-ev-duration']){const v=x.getAttribute(a);if(v!==null)return a+':'+v+(x.type==='radio'?':'+x.value:'')}return null}
+function editGroup(k){return k.startsWith('data-key:')?'ev':'settings'}
+function editToken(group,s){return group==='ev'?s?.ev?.stage_token:s?.settings?.draft_token}
+function rememberEdit(key,x,s){const k=editKey(x);if(!k)return;const saved=editCache[key]||(editCache[key]={}),group=editGroup(k);saved[k]={value:x.value,checked:x.checked,token:editToken(group,s)};dirtyCache[key]=true}
+function stashEdits(key){if(editable()&&edited)dirtyCache[key]=!!Object.keys(editCache[key]||{}).length}
+function clearEditCache(key){delete editCache[key];delete dirtyCache[key]}
+function clearStagedEdit(a,b,p){
+ if(a==='settings_apply'||a==='settings_restore'){for(const key of ['settings','plans']){const saved=editCache[key]||{};for(const k of Object.keys(saved))if(editGroup(k)==='settings')delete saved[k];dirtyCache[key]=!!Object.keys(saved).length}return}
+ let remove=[]
+ if(['ev_plan_stage','ev_plan_commit','ev_plan_cancel'].includes(a))remove=['data-key:']
+ else if(a==='settings_stage'){
+  if(p.key==='ev_schedule_rules')remove=['data-ev-enabled:','data-ev-start:','data-ev-duration:']
+  else if(p.key==='reserve_blocks')remove=['data-block-start:','data-block-reserve:']
+  else remove=['data-setting-key:'+p.key]
+ }else if(a==='backup_glide')remove=['id:glide-enable']
+ else if(a==='sell_cutoff')remove=['id:cutoff-value']
+ else if(a==='pv_model')remove=['id:shade','id:adaptive']
+ const saved=editCache[panel];if(saved){for(const prefix of remove)for(const k of Object.keys(saved))if(k===prefix||prefix.endsWith(':')&&k.startsWith(prefix))delete saved[k];dirtyCache[panel]=!!Object.keys(saved).length}
+}
+function rebaseSettingsEdits(oldToken,newToken){if(typeof newToken!=='string'||!newToken)return;for(const saved of Object.values(editCache))for(const [k,v] of Object.entries(saved))if(editGroup(k)==='settings'&&v.token===oldToken)v.token=newToken}
+function invalidateStaleEdits(s){let stale=false;for(const [key,saved] of Object.entries(editCache)){for(const [k,v] of Object.entries(saved)){if(v.token!==editToken(editGroup(k),s)){delete saved[k];stale=true}}dirtyCache[key]=!!Object.keys(saved).length}return stale}
+function restoreEdits(key){edited=false;const saved=editCache[key];if(!saved)return false;const controls=all('#'+key+' input,#'+key+' select,#'+key+' textarea');let invalidStart=false;for(const x of controls){const k=editKey(x),v=saved[k];if(!v)continue;if(x.tagName==='SELECT'&&!Array.from(x.options||[]).some(o=>o.value===v.value)){x.selectedIndex=-1;delete saved[k];invalidStart=true;continue}x.value=v.value;if(x.type==='checkbox'||x.type==='radio')x.checked=v.checked}edited=!!Object.keys(saved).length;dirtyCache[key]=edited;return invalidStart}
 function notice(text,error=false){
  const n=el('notice');n.hidden=!text;txt('result',text||'');n.classList.toggle('warn',error)
 }
@@ -592,7 +674,7 @@ function allowed(b){
  if(!online||pending(s))return false
  const armed=s.controller?.state==='Armed'
  if(a==='arm')return s.controller?.state==='Disarmed'&&s.controller?.arm_requested!==true
- if(a==='settings_apply')return s.settings?.draft_status==='Changed'
+ if(a==='settings_apply')return s.settings?.draft_status==='Changed'&&!Object.values(editCache).some(saved=>Object.keys(saved).some(k=>editGroup(k)==='settings'))
  if(a==='settings_restore')return s.settings?.draft_status==='Changed'
  if(a==='manual_dispatch'&&s.controller?.arm_requested!==true)return false
  if(a==='ev_plan_commit')return !!stagedEV
@@ -615,11 +697,14 @@ function renderPage(s){
  el('link-status').classList.toggle('error',pending(s))
  el('stale-banner').hidden=true
  if(editable()){
-  txt(panel+'-asof',join('Snapshot '+time(s.as_of),'Refresh to discard local edits',s.mode==='observe-only'?'Read only':''))
-  if(panel==='plans')buildPlans(s);else buildControls(s)
-  all('#'+panel+' input,#'+panel+' select,#'+panel+' [data-remove],#'+panel+' #add-rule').forEach(x=>{if(s.mode!=='commissioning')x.disabled=true})
   edited=false
- }else renderStatus(s)
+  txt(panel+'-asof',join('Snapshot '+time(s.as_of),'Refresh to discard local edits',s.mode==='observe-only'?'Read only':''))
+  if(panel==='plans')buildPlans(s);else buildSettings(s)
+  const stale=invalidateStaleEdits(s),expired=restoreEdits(panel)
+  if(panel==='plans')method()
+  if(stale||expired)notice(stale?'Server draft changed. Conflicting local edits were discarded; review the current values before staging.':'Selected EV start is no longer available. Choose a new start.',true)
+  all('#'+panel+' input,#'+panel+' select,#'+panel+' [data-remove],#'+panel+' #add-rule').forEach(x=>{if(s.mode!=='commissioning')x.disabled=true})
+ }else {if(panel==='reserve')buildControls(s);renderStatus(s)}
 }
 function unavailable(reason){
  online=false
@@ -660,9 +745,10 @@ async function refresh(auto=false){
  }catch(e){if(ticket===seq)unavailable(e.message);return false}
  finally{if(ticket===seq){loading=false;gate()}}
 }
-function feedback(a,p,s,msg){
+function feedback(a,p,s,msg,status){
  const c=s.controller||{},read=observed(s)
  if(a==='release'){
+  if(status==='already_disarmed')return join('Already disarmed','Prior SAFE readback is historical; no new device readback was requested.')
   if(pending(s)||c.state!=='Disarmed')return 'Release pending · '+read
   return join('Disarmed',c.reason==='SAFE_VERIFIED'?'Controller reports SAFE verified':'SAFE not verified',read)
  }
@@ -676,12 +762,13 @@ async function act(b){
  if(writing||b.disabled||!allowed(b))return
  let p
  try{p=payload(b)}catch(e){notice(e.message,true);return}
+ stashEdits(panel)
  const a=b.dataset.action
  if(['settings_stage','settings_apply','settings_restore','backup_glide','sell_cutoff','pv_model'].includes(a)){
   if(typeof state?.settings?.draft_token!=='string'||!state.settings.draft_token){notice('Draft version unavailable. Refresh before retrying.',true);return}
   p={...p,draft_token:state.settings.draft_token}
  }
- if(a==='settings_apply'&&edited){notice('Stage or refresh your local edits before applying the draft.',true);return}
+ if(a==='settings_apply'&&Object.values(editCache).some(saved=>Object.keys(saved).some(k=>editGroup(k)==='settings'))){notice('Stage the remaining edits, or refresh that view to discard them, before applying settings.',true);return}
  writing=true;seq++;loading=false;gate()
  notice(a==='release'?'Requesting release…':'Sending request…')
  
@@ -705,25 +792,28 @@ async function act(b){
    if(a==='release'&&obj.status==='safe_pending'){await refresh();notice('Release pending · SAFE not verified. Check readback before retrying.',true);return}
    if(r.status===409&&obj.status==='draft_conflict'){
     if(a==='ev_plan_stage'||a==='ev_plan_commit'||a==='ev_plan_cancel')stagedEV=null
-    await refresh();notice(obj.message||'Draft changed in another tab. No plan was changed. Refresh and review before retrying.',true);return
+    await refresh();notice((obj.message||'Draft changed in another tab. No plan was changed.')+' Review the refreshed values before retrying.',true);return
    }
    notice((obj.error||obj.message||'Request failed')+' · Check status before retrying.',true)
    if(r.status===403||r.status>=500||a==='release')online=false
    return
   }
+  clearStagedEdit(a,b,p)
+  if(typeof obj.settings_draft_token==='string')rebaseSettingsEdits(p.draft_token,obj.settings_draft_token)
   if(a==='ev_plan_stage'){
    if(typeof obj.draft_token!=='string'||!obj.draft_token){stagedEV=null;notice('Server did not return the staged EV draft token. No plan was committed.',true);await refresh();return}
    const {stage_token,...fields}=p;stagedEV={fields,draft_token:obj.draft_token}
   }
   if(a==='ev_plan_commit'||a==='ev_plan_cancel')stagedEV=null
   if(!(await refresh())){notice('Request accepted. Updated state unavailable. Refresh before retrying.',true);return}
-  notice(feedback(a,p,state,obj.message),pending(state))
+  notice(feedback(a,p,state,obj.message,obj.status),pending(state))
  }catch(e){online=false;notice((sent?'Result unknown. Refresh before retrying. ':'Check failed. Nothing sent. Review and refresh. ')+e.message,true)}
  finally{clearTimeout(timer);writing=false;gate()}
 }
 function navigate(key,first=false){
  if(!pages.includes(key)||writing)return
  if(!first&&key===panel)return
+ if(!first)stashEdits(panel)
  panel=key;edited=false
  all('.panel').forEach(p=>p.classList.toggle('active',p.id===panel))
  all('nav a[data-panel]').forEach(n=>{const on=n.dataset.panel===panel;n.classList.toggle('active',on);if(on)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')})
@@ -736,7 +826,7 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button')
  if(!b||b.disabled||writing)return
  if(b.id==='dismiss'){notice('');return}
- if(b.hasAttribute('data-refresh')){notice('');refresh();return}
+ if(b.hasAttribute('data-refresh')){clearEditCache(panel);edited=false;notice('');refresh();return}
  if(b.id==='add-rule'){
   if(all('.rule').length>=20){notice('Up to 20 forecast periods.',true);return}
   el('rules').insertAdjacentHTML('beforeend',ruleEditor({days:[],mode:'cooling'}));edited=true;return
@@ -747,11 +837,12 @@ document.addEventListener('click',e=>{
 function change(e){
  if(!editable())return
  edited=true
- if(e.target.name==='ev-method')method()
+ if(e.target.name==='ev-method'){for(const x of all('#ev-plan-form input[name=ev-method]'))rememberEdit(panel,x,state);method()}else rememberEdit(panel,e.target,state)
+ gate()
 }
 document.addEventListener('input',change);document.addEventListener('change',change)
-window.addEventListener('resize',()=>{if(panel==='overview'&&online&&state)chart(state.history,state.timeline,epoch(state.as_of)/1000,state.reserve_schedule||[],state.battery?.soc_percent,state.battery?.reserve_percent)})
-navigate(pages.includes(location.hash.slice(1))?location.hash.slice(1):'overview',true)
+window.addEventListener('resize',()=>{if(panel==='workspace'&&online&&state)chart(state.history,state.timeline,epoch(state.as_of)/1000,state.reserve_schedule||[],state.battery?.soc_percent,state.battery?.reserve_percent)})
+navigate(pages.includes(location.hash.slice(1))?location.hash.slice(1):(window.matchMedia('(min-width: 1024px)').matches?'workspace':'overview'),true)
 setInterval(()=>{if(!editable())refresh(true)},5000)
 
 </script></body></html>'''.replace("__TOKEN__", token)
@@ -810,6 +901,8 @@ class NativeDashboardRuntime:
         row=self.db.execute("SELECT revision,payload FROM app_settings WHERE id=1").fetchone()
         if row is None:
             self.active_calibration=self._calibration_from_runtime()
+            self.source.settings=self._forecast_with(self.source.settings,
+                ev_schedule_kw=self._calibrated_kw(self.active_calibration))
             payload=self._settings_json(app.source.policy,app.source.settings,self.active_calibration)
             with self.db:self.db.execute("INSERT INTO app_settings VALUES(1,1,?,?)",(payload,app.peer.t))
             self.settings_revision=1
@@ -842,16 +935,20 @@ class NativeDashboardRuntime:
         data=json.loads(raw)
         p=dict(data["policy"]);p["blocks"]=tuple(tuple(x) for x in p["blocks"])
         f=dict(data["forecast"])
-        # Version 1.00 persisted these detector-only preferences. Native EV
+        # Version 1.0.0 persisted these detector-only preferences. Native EV
         # metering supersedes them; ignore only retired keys, never other settings.
         f.pop("ev_detection_threshold_kw",None)
         f.pop("ev_detection_hold_seconds",None)
         for k in ("base_load_profile_kw","pv_shading_horizon_azimuth_deg","pv_shading_horizon_altitude_deg","ac_schedule_rules"):
             f[k]=tuple(tuple(x) if isinstance(x,list) else x for x in f.get(k,()))
-        policy=Policy(**p);settings=ForecastSettings(**f)
+        if "ev_schedule_rules" in f:
+            f["ev_schedule_rules"]=tuple(tuple(x) if isinstance(x,(list,tuple)) else x for x in f["ev_schedule_rules"])
         cal=data["ev_calibration"]
         if set(cal)!={"charger_a","factor","kwh_per_soc"}:raise ValueError("EV calibration settings schema")
         if not 1<=float(cal["charger_a"])<=40 or not .9<=float(cal["factor"])<=1 or not .1<=float(cal["kwh_per_soc"])<=5:raise ValueError("EV calibration settings range")
+        policy=Policy(**p);settings=ForecastSettings(**f)
+        factor=float(cal["factor"]);factor=factor if .9<=factor<=1 else .97
+        settings=replace(settings,ev_schedule_kw=round(min(7.3,float(cal["charger_a"])*factor*.24),3))
         return policy,settings,{k:float(v) for k,v in cal.items()}
 
     def _audit(self,action,payload,result,message):
@@ -900,6 +997,31 @@ class NativeDashboardRuntime:
                 "start_local":f"{int(start)//60:02d}:{int(start)%60:02d}",
                 "end_local":f"{int(end)//60:02d}:{int(end)%60:02d}","mode":mode,"kw":float(kw)})
         return out
+
+    @classmethod
+    def _ev_schedule_parse(cls,rules):
+        from forecaster import EV_SCHEDULE_DAYS,ForecastSettings
+        if not isinstance(rules,list) or len(rules)!=7:raise ValueError("EV weekly schedule must contain seven rows")
+        out=[]
+        for index,row in enumerate(rules):
+            if not isinstance(row,dict) or set(row)!={"day","enabled","start_local","duration_hours"}:
+                raise ValueError("EV weekly row fields must be day, enabled, start_local and duration_hours")
+            day,enabled,start,duration=(row["day"],row["enabled"],row["start_local"],row["duration_hours"])
+            if day!=EV_SCHEDULE_DAYS[index] or type(enabled) is not bool:raise ValueError("EV rows must be Monday through Sunday and enabled must be boolean")
+            if not isinstance(start,str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",start):raise ValueError("EV start must be strict HH:mm Sydney local time")
+            minute=int(start[3:5])
+            if minute not in (0,15,30,45):raise ValueError("EV start must be on a 15-minute boundary")
+            if type(duration) not in (int,float) or not isfinite(float(duration)) or not .5<=float(duration)<=24 or abs(float(duration)*2-round(float(duration)*2))>1e-9:
+                raise ValueError("EV duration must be 0.5–24 hours in 0.5-hour steps")
+            out.append((day,enabled,start,float(duration)))
+        # Reuse the model validator; no partially accepted row set can enter a draft.
+        ForecastSettings(ev_schedule_rules=tuple(out))
+        return tuple(out)
+
+    @staticmethod
+    def _ev_schedule_ui(rules):
+        return [{"day":day,"enabled":bool(enabled),"start_local":start,"duration_hours":float(duration)}
+                for day,enabled,start,duration in rules]
 
     def _policy_with(self,base,**changes):
         from host import Policy
@@ -966,6 +1088,15 @@ class NativeDashboardRuntime:
 
     def _release_reply(self):
         c=self.controller
+        if (not self.app.arm_requested and
+                (bool(getattr(self.app,"release_complete",False)) or bool(getattr(c,"released",False))) and
+                not bool(getattr(c,"release_pending",False))):
+            return ActionReply(200,{"accepted":True,"completed":True,"status":"already_disarmed",
+                "message":"Already disarmed; any prior SAFE readback is historical. No device read or write was performed.",
+                "controller_authority":"disarmed","execution":{"stage":"already_disarmed",
+                    "safety_pending":False,"profile":None},
+                "readback":{"verified":False,"fresh":False,"historical":True,
+                    "note":"No device read or write was performed; prior SAFE verification is historical."}})
         verified=bool(c.release())
         snap=c.readback_snapshot()
         verified=verified and not c.safety_pending and self._safe_fields(snap.get("fields",{}))
@@ -1061,10 +1192,12 @@ class NativeDashboardRuntime:
             app.plan(d["start"],d["end"])
             app.d["plan_intent"]={k:v for k,v in d.items() if k!="draft_token"}
             app.local.save();self.ev_draft=None;self._rotate_ev_stage_token()
+            c.precomputed_vo=None;app.preview_key=None;self._last_completed_vo_display=None
             return "V5-calibrated EV forecast committed to the app; no charger command"
         if action=="ev_plan_cancel":
             self._require_ev_stage_token(payload.get("stage_token"))
             app.plan();app.d.pop("plan_intent",None);app.local.save();self.ev_draft=None;self._rotate_ev_stage_token()
+            c.precomputed_vo=None;app.preview_key=None;self._last_completed_vo_display=None
             return "EV forecast cancelled; no charger command"
         if action=="backup_glide":
             self._require_draft_token(payload["draft_token"])
@@ -1085,6 +1218,7 @@ class NativeDashboardRuntime:
                 if type(v) not in (int,float) or not float(v).is_integer() or not 0<=float(v)<1440:raise ValueError("AC cutoff must be whole minutes from 0 to 1439")
                 self.draft_settings=self._forecast_with(self.draft_settings,ac_cutoff_hour=int(v)//60,ac_cutoff_minute=int(v)%60)
             elif key=="ac_schedule_rules":self.draft_settings=self._forecast_with(self.draft_settings,ac_schedule_rules=self._rules_parse(v))
+            elif key=="ev_schedule_rules":self.draft_settings=self._forecast_with(self.draft_settings,ev_schedule_rules=self._ev_schedule_parse(v))
             elif key in {"charger_a","ev_factor","kwh_per_soc"}:
                 c=dict(self.draft_calibration);c[{"ev_factor":"factor"}.get(key,key)]=float(v)
                 if not 1<=c["charger_a"]<=40 or not .9<=c["factor"]<=1 or not .1<=c["kwh_per_soc"]<=5:raise ValueError("EV calibration is outside its V5 range")
@@ -1105,8 +1239,9 @@ class NativeDashboardRuntime:
             # token and serialized app.guard protect the settings transaction.
             if c.safety_pending or app.pending or (not c.armed and c.j.dirty()):
                 raise ValueError("Resolve the pending SAFE release before applying settings")
-            p=self._policy_with(self.draft_policy);f=self._forecast_with(self.draft_settings)
             cal=dict(self.draft_calibration)
+            p=self._policy_with(self.draft_policy)
+            f=self._forecast_with(self.draft_settings,ev_schedule_kw=self._calibrated_kw(cal))
             payload_json=self._settings_json(p,f,cal)
             try:
                 with self.db:
@@ -1125,6 +1260,8 @@ class NativeDashboardRuntime:
             # Settings are now durable; do not replay an obsolete precompute.
             # The normal serial runtime pass re-evaluates existing live authority.
             c.precomputed_vo=None
+            app.preview_key=None
+            self._last_completed_vo_display=None
             app.next=min(app.next,app.peer.t)
             self.last_settings_result="Validated settings committed to app-owned SQLite"
             return self.last_settings_result
@@ -1138,6 +1275,8 @@ class NativeDashboardRuntime:
                 self.app.check_owner()
                 if self.app.dispatching: raise RuntimeError("dispatch in progress")
                 message=self._dispatch(action,payload)
+                if action in {"settings_stage","settings_apply","settings_restore","backup_glide","sell_cutoff","pv_model"}:
+                    message=ActionReply(202,{"accepted":True,"message":message,"settings_draft_token":self.draft_token,"settings_revision":self.settings_revision})
         except ActionPending as e:
             self._audit(action,payload,"pending",str(e));raise
         except Exception as e:
@@ -1305,7 +1444,7 @@ class NativeDashboardRuntime:
             candidate_grid=raw_decision.get('grid_kw')
             completed_slot=stamp(va_timing.get('slot_start')) if va_timing.get('slot_start') else None
             if (isinstance(candidate_grid,(int,float)) and isfinite(float(candidate_grid)) and
-                    p.signal.confirmed is True and not p.signal.fault and
+                    app.arm_requested and p.signal.confirmed is True and not p.signal.fault and
                     completed_slot==int(p.signal.slot)==current_slot and
                     va_timing.get('status')=='vova_complete' and va_timing.get('read_only') is not True):
                 current_va_grid=float(candidate_grid);current_va_slot=current_slot
@@ -1347,6 +1486,21 @@ class NativeDashboardRuntime:
                 elif role=="battery_power":history_rows["ess"].append({"at_epoch":at,"ess_kw":-value/1000.0})
                 elif role=="grid_power":history_rows["grid"].append({"at_epoch":at,"start_epoch":at-30.0,"end_epoch":at+30.0,"grid_kw":value/1000.0})
                 elif role=="soc":history_rows["soc"].append({"at_epoch":at,"soc_percent":value})
+            # Chart-only reconstruction of a held PV zero from existing
+            # native observation rows. Require valid zero observations in all
+            # four quarter-minute buckets and reject any missing/invalid or
+            # nonzero observation in the minute. No extra recorder writes;
+            # no older source/transport gap is invented as zero.
+            try:
+                pv_buckets={int(x['at_epoch']//60)*60 for x in history_rows['pv']}
+                bounds=(int((now-6*3600+59)//60)*60,int(now//60)*60)
+                held=self.db.execute("SELECT CAST(t.t/60 AS INTEGER)*60 AS bucket FROM telemetry t JOIN telemetry_quality q ON q.t=t.t "
+                    "WHERE t.t>=? AND t.t<? GROUP BY bucket HAVING COUNT(DISTINCT CAST(t.t/15 AS INTEGER))=4 "
+                    "AND SUM(CASE WHEN q.pv=1 AND t.pv=0.0 THEN 1 ELSE 0 END)=COUNT(*) ORDER BY bucket",bounds).fetchall()
+                for (bucket,) in held:
+                    if bucket not in pv_buckets:history_rows['pv'].append({'at_epoch':float(bucket+30),'pv_kw':0.0,'basis':'held_ha_state'})
+                history_rows['pv'].sort(key=lambda x:x['at_epoch'])
+            except (sqlite3.Error,KeyError,TypeError,ValueError,OverflowError):pass
             try:
                 price_rows=self.db.execute("SELECT start_at,end_at,buy,fit,source_at FROM chart_prices WHERE start_at>=? AND start_at<=? ORDER BY start_at",(now-6*3600,now)).fetchall()
                 history_rows["prices"]=[{"start_epoch":float(a),"end_epoch":float(b),"import_aud_kwh":float(buy),"export_aud_kwh":float(fit),"source_at":float(src)} for a,b,buy,fit,src in price_rows]
@@ -1358,6 +1512,13 @@ class NativeDashboardRuntime:
             history_rows={"pv":[],"load":[],"ess":[],"grid":[],"soc":[],"prices":[]}
         def local_ts(t):
             return datetime.fromtimestamp(float(t),self.zone).isoformat() if t else None
+        control_enabled=getattr(app,"control_enabled",False)
+        observer_disarmed=bool(control_enabled and not app.arm_requested)
+        # A same-slot executor record remains useful historical evidence, not
+        # the current Vo/Va calculation after explicit DISARM. The observer
+        # record or lack of one owns current quantities and decisions.
+        if observer_disarmed:
+            decision=None
         d=self._decision_fields(decision)
         preview=self._current_preview(now)
         if not decision and preview.get("status")=="available" and preview.get("kind")!="exception":
@@ -1389,40 +1550,9 @@ class NativeDashboardRuntime:
         saved_method=str(local.get("ev_plan_method","SOC"))
         form_method=saved_method if saved_method in {"SOC","Duration"} else "SOC"
         saved_start=str(local.get("ev_plan_start_time", ""))
-        start_default=""
-        try:
-            if saved_start.strip().lower() in {"now","immediate","asap"}:
-                first_q=((int(now)+180+899)//900)*900
-                start_default=datetime.fromtimestamp(first_q,self.zone).isoformat()
-            else:
-                from datetime import time as local_time, timedelta
-                hh,mm=map(int,saved_start.split(":",1))
-                if not 0<=hh<24 or not 0<=mm<60:raise ValueError
-                current=datetime.fromtimestamp(now,self.zone)
-                naive=datetime.combine(current.date(),local_time(hh,mm))
-                a=naive.replace(tzinfo=self.zone,fold=0);b=naive.replace(tzinfo=self.zone,fold=1)
-                if a.utcoffset()!=b.utcoffset() or a.astimezone(__import__('datetime').timezone.utc).astimezone(self.zone).replace(tzinfo=None)!=naive:raise ValueError
-                if a.timestamp()<now+180:
-                    naive+=timedelta(days=1);a=naive.replace(tzinfo=self.zone,fold=0)
-                    if a.astimezone(__import__('datetime').timezone.utc).astimezone(self.zone).replace(tzinfo=None)!=naive:raise ValueError
-                start_default=a.isoformat()
-        except (TypeError,ValueError,OverflowError):
-            start_default=""
-        # Build real local-time choices from UTC quarter-hour instants. This
-        # remains ordered and unambiguous across Sydney daylight-saving folds.
-        start_options=[]
-        first_q=((int(now)+180+899)//900)*900
-        for stamp_value in range(first_q,int(now+24*3600)+1,900):
-            moment=datetime.fromtimestamp(stamp_value,self.zone)
-            start_options.append({"value":moment.isoformat(),"label":moment.strftime("%a %d %b %H:%M %Z")})
-        if start_default and not any(x["value"]==start_default for x in start_options):
-            try:
-                saved_dt=datetime.fromisoformat(start_default)
-                if now+180<=saved_dt.timestamp()<=now+24*3600 and abs(saved_dt.timestamp()/900-round(saved_dt.timestamp()/900))<1e-8:
-                    start_options.insert(0,{"value":saved_dt.isoformat(),"label":saved_dt.strftime("%a %d %b %H:%M %Z")})
-            except ValueError:pass
-        if start_options and not any(x["value"]==start_default for x in start_options):
-            start_default=start_options[0]["value"]
+        # New one-off drafts always start at the next valid quarter-hour; the
+        # prior preference remains visible only in saved_plan_preferences below.
+        start_options,start_default=ev_start_options(now,self.zone)
         intent=app.d.get("plan_intent",{})
         ev_start=i.ev_plan_start if i.ev_plan_committed else intent.get("start")
         ev_end=i.ev_plan_end if i.ev_plan_committed else intent.get("end")
@@ -1459,6 +1589,20 @@ class NativeDashboardRuntime:
                                         p.signal,preview,now,self.zone,
                                         previous_record=prior_record,
                                         previous_timing=prior_timing)
+        if observer_disarmed:
+            kind=preview.get("status","unavailable")
+            label=(d.get("va",{}).get("action","Read-only advisory preview") if kind=="available" else
+                   "Physical Vo ready · waiting for confirmed Amber" if kind=="physical_only" else
+                   "Disarmed · current advisory unavailable")
+            previous=None
+            if isinstance(prior_record,dict):
+                old=self._decision_fields(prior_record).get("va",{})
+                previous={"action":old.get("action"),"reason":old.get("reason"),
+                    "slot_start":(prior_timing or {}).get("slot_start"),"evaluated_at":(prior_timing or {}).get("completed_at"),"status":"historical"}
+            assessment={"status":"preview_only" if kind=="available" else "pending_price" if kind=="physical_only" else "missing_data",
+                "current":False,"label":label,"action":None,"reason":preview.get("reason"),
+                "slot_start":None,"slot_end":None,"evaluated_at":None,"previous":previous,
+                "source":"read_only_preview" if kind in ("available","physical_only") else "none"}
         if preview.get("kind")=="vo_only" and assessment.get("status")!="evaluated":
             v=preview.get("vo_va",{}) or {};deadlines=v.get("deadlines",{}) or {}
             qdetails={f"Q{n}":{"kwh":v.get(f"q{n}_kwh"),"unit":"physical","tranches":[],
@@ -1470,17 +1614,20 @@ class NativeDashboardRuntime:
                 "reason":preview.get("reason"),"quantity_kwh":None,
                 "price_summary":"No current confirmed pair","hedge_summary":"Not evaluated",
                 "waiting_comparison":"Unavailable until pricing is confirmed"}}
-        active=self._blocks_ui(self.draft_policy.blocks)
+        active=self._blocks_ui(policy.blocks)
+        active_rules=self._rules_ui(settings.ac_schedule_rules)
+        active_schedule_summary="; ".join("/".join(x["days"])+" "+x["start_local"]+"–"+x["end_local"]+" "+x["mode"] for x in active_rules) or "No configured forecast periods"
         fields=[
             {"key":"spike_threshold","label":"Exceptional export threshold (AUD/kWh)","value":self.draft_policy.spike,"type":"number","enabled":True},
             {"key":"negative_import_threshold","label":"Negative import threshold (AUD/kWh)","value":self.draft_policy.negative,"type":"number","enabled":True},
+            {"key":"ev_schedule_rules","label":"Weekly EV forecast · Sydney local","value":self._ev_schedule_ui(self.draft_settings.ev_schedule_rules),"type":"weekly_ev_schedule","enabled":True},
         ]
         ev_fields=[
             {"key":"charger_a","label":"EV charger current (A)","value":self.draft_calibration["charger_a"],"type":"number","enabled":True},
             {"key":"ev_factor","label":"EV power calibration factor","value":self.draft_calibration["factor"],"type":"number","enabled":True},
-            {"key":"kwh_per_soc","label":"EV energy per 1% SOC (kWh)","value":self.draft_calibration["kwh_per_soc"],"type":"number","enabled":True}]
+            {"key":"kwh_per_soc","label":"EV energy per 1% EV SoC (kWh)","value":self.draft_calibration["kwh_per_soc"],"type":"number","enabled":True}]
         ac_fields=[
-            {"key":"ac_cutoff_minutes","label":"AC hard cutoff (Sydney local)","value":f"{self.draft_settings.ac_cutoff_hour:02d}:{self.draft_settings.ac_cutoff_minute:02d}","type":"time","enabled":True},
+            {"key":"ac_cutoff_minutes","label":"Morning AC switch-off (Sydney local)","value":f"{self.draft_settings.ac_cutoff_hour:02d}:{self.draft_settings.ac_cutoff_minute:02d}","type":"time","enabled":True},
             {"key":"ac_schedule_rules","label":"AC schedule rules (JSON)","value":json.dumps(self._rules_ui(self.draft_settings.ac_schedule_rules),separators=(",",":")),"type":"text","enabled":True}]
         try:grid_power_obs=app.peer.grid_power_observation()
         except (AttributeError,KeyError,TypeError,ValueError,OverflowError):
@@ -1492,7 +1639,7 @@ class NativeDashboardRuntime:
         decision_details=self._decision_fields(decision)
         decision_label=decision_details.get("va",{}).get("action") if decision else "Unavailable"
         decision_reason=decision_details.get("va",{}).get("reason") if decision else None
-        decision_slot=va_timing.get("slot_start")
+        decision_slot=None if observer_disarmed else va_timing.get("slot_start")
         decision_for_market=bool(assessment.get("status")=="evaluated" and assessment.get("current"))
         audit_count=self.db.execute("SELECT COUNT(*) FROM app_action_audit").fetchone()[0]
         audit_rows=self.db.execute("SELECT at,action,result,message FROM app_action_audit ORDER BY seq DESC LIMIT 8").fetchall()
@@ -1589,7 +1736,7 @@ class NativeDashboardRuntime:
             if safe_verified:
                 execution={"stage":"safe_verified","label":"SAFE verified · disarmed",
                     "profile":self._profile_dict(execution_target),
-                    "readback":"Fresh SAFE readback matches the required profile.",
+                    "readback":("Fresh SAFE transition readback matches the required profile." if app.arm_requested else "Historical final SAFE readback; no live readback is claimed after DISARM."),
                     "readback_at_monotonic":readback.get("observed_at"),
                     "matches_cached_readback":True}
             else:
@@ -1624,7 +1771,22 @@ class NativeDashboardRuntime:
                 "readback":"Last cached executor readback matches the authorized profile." if matches else
                            "Last cached executor readback does not match the authorized profile.",
                 "readback_at":local_ts(readback.get("observed_at")),"matches_cached_readback":matches}
-        if decision:
+        if execution_pending:
+            selected_intent={"source":"none","status":"safe_pending","intent":None,
+                "reason":"SAFE release pending; final readback is unverified.",
+                "current_for_market":False,"quantity_kwh":None,"quantities":{},"authorized":False,
+                "execution_relation":"No economic intent is active while SAFE is pending."}
+        elif not app.arm_requested and preview.get("status")=="available":
+            v=preview.get("vo_va",{}) or {};chosen=(v.get("decision") or {}) if isinstance(v,dict) else {}
+            intent=chosen.get("intent") if isinstance(chosen,dict) else None
+            selected_intent={"source":"read_only_preview","status":"preview_only",
+                "intent":getattr(intent,"value",intent),"reason":preview.get("reason"),
+                "current_for_market":bool(p.signal.confirmed and not p.signal.fault),
+                "quantity_kwh":chosen.get("quantity_kwh") if isinstance(chosen,dict) else None,
+                "quantities":{k:{"kwh":v.get(k.lower()+"_kwh"),"unit":"preview","tranches":[]}
+                    for k in ("Q1","Q2","Q3","Q4")},"authorized":False,
+                "execution_relation":"Disarmed advisory preview; not an actuator selection."}
+        elif decision:
             selected_intent={"source":"controller_record","status":"selected" if decision_for_market else "historical",
                 "intent":decision_label,"reason":decision_reason,"current_for_market":decision_for_market,
                 "quantity_kwh":decision_details.get("va",{}).get("quantity_kwh"),
@@ -1714,25 +1876,36 @@ class NativeDashboardRuntime:
                 "latest_quality":{"home":bool(stored_quality[0]),"ac":bool(stored_quality[1]),
                     "pv":bool(stored_quality[2]),"soc":bool(stored_quality[3]),"ev":bool(stored_quality[4])} if stored_quality else None},
             "vo":{"quantities":qdetails,"stage":(((decision.get("vo") or {}).get("status") or
-                ((decision.get("decision_engines") or {}).get("vo") or {}).get("stage")) if decision else None)},
+                ((decision.get("decision_engines") or {}).get("vo") or {}).get("stage")) if decision else
+                (preview.get("vo_va") or {}).get("vo",{}).get("status") if observer_disarmed else None)},
             "va":d["va"],"va_current_grid":{"kw":current_va_grid,"slot_start":local_ts(current_va_slot) if current_va_slot is not None else None,"status":"current confirmed Va decision" if current_va_grid is not None else "not published"},"timeline":timeline,"history":history_rows,"chart_projection":("Current Va exchange is shown only for the confirmed current slot; no future signed grid-flow schedule is published. Vo is a display-only physical baseline, not a Va command schedule; last completed %s ago." % int(max(0,now-display_vo[1])) if display_vo else "Future physical-flow projection unavailable; no future signed grid-flow schedule is published.") ,"ev":ev,"forms":{"ev":[
-                {"key":"method","label":"Planning method","type":"radio","options":[{"value":"SOC","label":"Start and target SOC"},{"value":"Duration","label":"Duration"}],"value":form_method,"enabled":True},
+                {"key":"method","label":"Planning method","type":"radio","options":[{"value":"SOC","label":"Start and target EV SoC"},{"value":"Duration","label":"Duration"}],"value":form_method,"enabled":True},
                 {"key":"start_iso","label":"Scheduled start · Sydney local time","type":"select","options":start_options,"value":start_default or (start_options[0]["value"] if start_options else ""),"enabled":bool(start_options)},
-                {"key":"start_soc","label":"Start SOC (%)","type":"number","min":0,"max":100,"step":1,"value":round(float(local.get("ev_start_soc",20))),"enabled":True},
-                {"key":"target_soc","label":"Target SOC (%)","type":"number","min":0,"max":100,"step":1,"value":round(float(local.get("ev_target_soc",80))),"enabled":True},
+                {"key":"start_soc","label":"Start EV SoC (%)","type":"number","min":0,"max":100,"step":1,"value":round(float(local.get("ev_start_soc",20))),"enabled":True},
+                {"key":"target_soc","label":"Target EV SoC (%)","type":"number","min":0,"max":100,"step":1,"value":round(float(local.get("ev_target_soc",80))),"enabled":True},
                 {"key":"duration_hours","label":"Duration (hours)","type":"number","min":0.5,"max":24,"step":0.5,"value":local.get("ev_duration_hours") or 0.5,"enabled":True}]},
                 "ac":ac,"manual":{"mode":app.d.get("manual_mode","auto"),"expires_at":local_ts(app.d.get("manual_until",0))},
             "sell_cutoff":{"soc":policy.cutoff,"explanation":"Persisted native Policy"},
             "settings":{"draft_status":"Changed" if (self.draft_policy!=policy or self.draft_settings!=settings or self.draft_calibration!=self.active_calibration) else "Clean",
                 "validation":"Each staged field is validated before apply","last_result":self.last_settings_result,"revision":self.settings_revision,"draft_token":self.draft_token,"fields":fields,
+                "active_ev_schedule_rules":self._ev_schedule_ui(settings.ev_schedule_rules),
                 "ev_fields":ev_fields,"ac_fields":ac_fields,
                 "reserve_blocks":self._blocks_ui(self.draft_policy.blocks),
-                "sell_cutoff_percent":round(self.draft_policy.cutoff*100)},
+                "sell_cutoff_percent":round(self.draft_policy.cutoff*100),
+                "active":{"glide_enabled":bool(policy.glide),"reserve_blocks":active,
+                    "sell_cutoff_percent":round(policy.cutoff*100),"spike_threshold":policy.spike,
+                    "negative_import_threshold":policy.negative,
+                    "shading":bool(settings.pv_shading_enabled),"adaptive":bool(settings.pv_adaptive_enabled),
+                    "charger_a":self.active_calibration["charger_a"],"ev_factor":self.active_calibration["factor"],
+                    "kwh_per_soc":self.active_calibration["kwh_per_soc"],
+                    "ac_cutoff_local":f"{settings.ac_cutoff_hour:02d}:{settings.ac_cutoff_minute:02d}",
+                    "ac_schedule_summary":active_schedule_summary}},
             "forecast_readiness":{"status":forecast_status,"detail":forecast_detail,"interval_count":slot_count,
                 "load_profile_complete_days":profile_days,"load_profile_dated":profile_is_dated,
                 "pv_adjustment_qualification":pv_adjustment.get('adaptive_qualification')},
             "forecast_model":{"shading":self.draft_settings.pv_shading_enabled,"adaptive":self.draft_settings.pv_adaptive_enabled,"site_geometry":app.d.get("site_geometry_source","unavailable"),"detail":"Persisted app-owned ForecastSettings",
                 "pv_adjustment":current_model_meta.get("pv_adjustment"),"adaptive_state":adaptive_state,
+                "ev_schedule":current_model_meta.get("ev_schedule",{"status":"not available","issues":[],"overridden_occurrences":[]}),
                 "learned_pv_active":current_model_meta.get("learned_pv_active"),
                 "learned_pv_source":current_model_meta.get("learned_pv_source")},
             "health":{"status":"Plant inputs ready" if plant_inputs_ready else "Plant input gate blocked","detail":plant_detail,

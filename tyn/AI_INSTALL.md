@@ -1,4 +1,4 @@
-# Optional AI-assisted setup — Version 1.08
+# Optional AI-assisted setup — Version 1.1.0
 
 AI may help review a proposed binding map from read-only Home Assistant definitions. It cannot safely infer an entity from a similar name or grant control authority.
 
@@ -14,6 +14,8 @@ An AI mapping review does not authorize writing, creating, editing, deleting, st
 ## Sigenergy compatibility and actuator mapping
 
 The executor uses Sigenergy-specific EMS options; no other inverter brand is supported or claimed compatible. Review the [Sigenergy actuator contract](BINDINGS.md#sigenergy-actuator-contract) for the exact mode strings, six control aliases and source validation ceilings. For a different Sigenergy installation, map existing entity IDs and verify the installed equipment's limits, unit, option and readback semantics. Do not infer compatibility from similar names; if the contract differs, remain observe-only and require source adaptation and validation before commissioning.
+
+For an already commissioned installation, explicit DISARM requests final verified SAFE then leaves TYN in observer operation, with calculations and collection but no actuator executor or heartbeat. Use the native Home Assistant App Stop control to stop the process. Recurring EV forecast rows are an independent user opt-in; leave all disabled until the owner chooses a schedule. They do not control a charger or require assistant-created HA entities.
 
 ## Adapting the forecaster
 

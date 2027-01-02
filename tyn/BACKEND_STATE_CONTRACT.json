@@ -7,7 +7,9 @@
     "gateway_reads": 0,
     "device_writes": 0,
     "observe_only_has_readback": false,
-    "timestamps": "ISO-8601; local fields use the configured site timezone"
+    "timestamps": "ISO-8601; local fields use the configured site timezone",
+    "completed_disarm_has_live_readback": false,
+    "completed_disarm_note": "After verified final SAFE handover, only cached historical executor readback remains. GET does not query the actuator gateway. Native observation, forecasters, recorder and advisory Vo/Va continue."
   },
   "market": {
     "confirmed": "boolean; true only when a current coherent confirmed Amber pair is present",
@@ -16,7 +18,7 @@
     "interval": "ISO interval description or null"
   },
   "decision": {
-    "action": "engine Intent value from the most recently completed controller resolve, with an observe-only suffix only in observe-only mode",
+    "action": "Current completed executor resolver action only while operator ARM is requested in commissioned mode; completed DISARM uses observer status and separately published read_only_preview, not a stale executor record.",
     "explanation": "engine explanation or a clear no-record message",
     "current_for_market": "boolean; true only when the record's VA slot equals the current confirmed Amber slot",
     "slot_start": "ISO timestamp or null",
@@ -24,12 +26,12 @@
   },
   "selected_intent": {
     "source": "controller_record | read_only_preview | none",
-    "status": "selected | historical | preview_only | physical_only | unavailable",
+    "status": "selected | historical | preview_only | physical_only | unavailable | safe_pending",
     "intent": "selected engine intent or null; it is not evidence of a device command",
     "quantity_kwh": "number or null",
     "quantities": "Q1-Q4 from the same selected record; unavailable values remain null",
     "current_for_market": "boolean; selection and market interval relationship only",
-    "execution_relation": "selection is separate from executor profile and readback"
+    "execution_relation": "Selection is separate from profile/readback. In completed DISARM current source is read_only_preview when available, or none; never current historical executor selection."
   },
   "vo": {
     "stage": "complete, invalid, unavailable, or null",
@@ -46,7 +48,7 @@
     "stage": "observe_only | safe_pending | safe_verified | disarmed | armed_waiting | authorized_profile",
     "profile": "expected profile from the executor authorization record or null",
     "command_id": "integer or null",
-    "readback": "read-only status text; observe-only explicitly says no device readback exists",
+    "readback": "Cached readback description. SAFE verified after completed DISARM refers to historical final transition, not a live device observation. Observe-only installation has no actuator readback.",
     "readback_at": "timestamp of cached executor read or null",
     "matches_cached_readback": "boolean only when an authorized profile and sufficient cached fields are available"
   },
@@ -57,7 +59,21 @@
   "settings_draft": {
     "revision": "persisted active settings revision",
     "draft_token": "opaque per-adapter optimistic concurrency token; rotates after each draft mutation and each successful apply/restore",
-    "stale_request": "HTTP 409 draft_conflict with refresh_state=true; request is not applied"
+    "stale_request": "HTTP 409 draft_conflict with refresh_state=true; request is not applied",
+    "settings_draft_token_response": "Successful settings mutations return HTTP 202 with settings_draft_token and settings_revision captured under the existing serialized guard; browser retains unrelated explicitly edited fields only with matching origin token and never silently replays stale edits.",
+    "active_readback": "settings.active reports applied reserve/policy, PV correction, EV calibration and AC cutoff; settings.fields/ev_fields/ac_fields reflect draft values.",
+    "weekly_ev_schedule": {
+      "draft": "settings.fields[] entry key ev_schedule_rules, type weekly_ev_schedule, value seven ordered rows mon…sun",
+      "applied": "settings.active_ev_schedule_rules is separate persisted readback",
+      "row": {
+        "day": "mon|tue|wed|thu|fri|sat|sun in order",
+        "enabled": "JSON boolean",
+        "start_local": "strict Sydney HH:mm on a 15-minute boundary",
+        "duration_hours": "finite 0.5–24 inclusive, multiple of 0.5 elapsed hours"
+      },
+      "defaults": "All seven disabled; 21:00 and 2 hours example values, no auto activation",
+      "action": "settings_stage {key: ev_schedule_rules, value: [seven rows], draft_token}; settings_apply persists; restore discards draft. No charger command."
+    }
   },
   "ev_plan_draft": {
     "stage_token": "opaque current server stage generation from GET ./api/state; required for ev_plan_stage and ev_plan_cancel",
@@ -69,14 +85,29 @@
     "release_verified": "HTTP 200; completed=true, status=safe_verified, and fresh SAFE readback is included",
     "release_unverified": "HTTP 503; accepted=false, completed=false, status=safe_pending, and cached fields are explicitly marked unverified",
     "sim_step": "only available and callable with the isolated Fake gateway; production HA gateway is rejected before Runtime.step",
-    "draft_token_request": "settings_stage {key,value,draft_token}; settings_apply {draft_token}; settings_restore {draft_token}; backup_glide {enabled,blocks,draft_token}; sell_cutoff {soc,draft_token}; pv_model {shading,adaptive,draft_token}; ev_plan_stage {method,start_iso,start_soc,target_soc,duration_hours,stage_token}; ev_plan_commit {draft_token}; ev_plan_cancel {stage_token}"
+    "draft_token_request": "settings_stage {key,value,draft_token}; settings_apply {draft_token}; settings_restore {draft_token}; backup_glide {enabled,blocks,draft_token}; sell_cutoff {soc,draft_token}; pv_model {shading,adaptive,draft_token}; ev_plan_stage {method,start_iso,start_soc,target_soc,duration_hours,stage_token}; ev_plan_commit {draft_token}; ev_plan_cancel {stage_token}",
+    "release_already_disarmed": "HTTP 200 already_disarmed, accepted/completed true; readback verified=false, fresh=false, historical=true. No device read/write or fresh SAFE assertion. Initial release_verified and release_unverified retain their existing semantics."
   },
   "timing": {
     "confirmed_pair": "source-captured timestamps; no fabricated receipt time",
     "vo_precompute": "existing physical precompute timestamps and duration",
     "va_resolve": "existing resolver start/completion and compute duration",
-    "advisory_published": "observe-only advisory timestamp, otherwise empty",
+    "advisory_published": "Read-only advisory calculation timestamp in observe-only or commissioned completed DISARM mode when preview is published.",
     "execution_stage": "same state label as execution.stage"
   },
-  "capabilities": "current server-reported action names; server revalidates every POST independently"
+  "capabilities": "current server-reported action names; server revalidates every POST independently",
+  "release_version": "1.1.0",
+  "controller": {
+    "arm_requested": "durable operator intent; not equivalent to current authority or physical state",
+    "release_complete": "final SAFE handover receipt; if true and DISARM, no new actuator executor/heartbeat activity",
+    "safety_pending": "unverified SAFE handover requires retry; distinct from completed DISARM"
+  },
+  "forecast_model": {
+    "ev_schedule": "status complete | unavailable | not available; issues array of strings, overridden_occurrences array of strings; occurrences_in_covered_horizon integer when metadata available. Missing or omitted coverage must not be invented.",
+    "recurrence_semantics": "Committed overlapping one-off supersedes entire recurring occurrence. Native metered EV contribution is not added twice. Ambiguous/nonexistent DST starts are omitted with explicit diagnostics and disqualify Q4 stored-surplus fallback."
+  },
+  "history": {
+    "pv": "Measured PV samples; a missing minute can be reconstructed as a held HA zero only from existing valid zero observations in all four 15-second quarter-minute buckets of that minute, with no invalid or nonzero observation. basis=held_ha_state. No added SQLite writes, no dispatch freshness claim, no filling an app-only transport gap from HA Recorder.",
+    "grid": "Signed minute-average grid display only with existing bounded observation coverage; true zero distinct from missing. Current age and freshness separate from historical chart."
+  }
 }

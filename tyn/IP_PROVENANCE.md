@@ -1,4 +1,4 @@
-# IP, authorship, and provenance — Version 1.08
+# IP, authorship, and provenance — Version 1.1.0
 
 ## Product and recorded human direction
 
@@ -32,9 +32,9 @@ Copyright (C) 2026-2027 TYN Power Controller contributors. The licence printed i
 
 This release contains site-neutral source, generic examples and synthetic tests. It includes no installation map, household telemetry, credentials, or site identifiers.
 
-The developer previously reported the exact Version 1.05 code in use on one
+The developer previously reported the exact Version 1.0.5 code in use on one
 installation. This historical report does not establish use or qualification
-of the Version 1.08 release. Release test evidence is synthetic and offline
+of the Version 1.1.0 release. Release test evidence is synthetic and offline
 and does not qualify general hardware operation.
 
 Use observe-only first, validate entity freshness and device readbacks, back up

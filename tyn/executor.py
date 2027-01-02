@@ -273,6 +273,13 @@ class Controller:
 
     def safe_now(self,reason='safety request',*,keep_armed_after_verified=False,release_after_verified=False):
         """Unconditional SAFE operation. No telemetry, market, DB or health gate."""
+        owner=getattr(self,'owner',None)
+        # A verified operator DISARM relinquishes this process's command
+        # authority. Repeated/stale SAFE requests are idempotent until the
+        # owner explicitly persists ARM again; a pending release still retries.
+        if (self.released and owner is not None and not owner.arm_requested and
+                not self.release_pending):
+            return True
         was_armed=self.armed
         if release_after_verified:
             self.release_pending=True
@@ -393,6 +400,8 @@ class Controller:
             raise ValueError('manual profile')
         owner=getattr(self,'owner',None)
         if owner is None:raise RuntimeError('Manual dispatch blocked: runtime owner is unavailable.')
+        if not owner.arm_requested:
+            raise RuntimeError('Manual dispatch blocked: operator ARM is not active.')
         with self.lock:
             if self.released or self.release_pending:
                 raise RuntimeError('Manual dispatch blocked: DISARM release is complete or pending.')
@@ -487,57 +496,69 @@ class Controller:
         """Independent read-only MATCH check; failure invokes SAFE only."""
         now_mono=time.monotonic() if now_mono is None else float(now_mono)
         if self.released:return True
-        if self.safety_pending:
-            return self.safe_now('retry pending SAFE')
-        manual=self.manual_authority
-        if manual is not None:
-            if manual['until']>0 and self.clock()>=manual['until']:
-                return self.safe_now('manual profile expired',keep_armed_after_verified=True)
-            reason=self._manual_guard_reason(manual['mode'])
-            if reason:return self.safe_now('manual physical authority invalid',keep_armed_after_verified=True)
-            if not self.writer_owned:return False
-            if not self.writer_lock.acquire(timeout=2.0):
-                return self.safe_now('manual heartbeat readback writer timeout',keep_armed_after_verified=True)
-            try:matches=self._actual_matches_target(manual['target'])
-            except Exception:matches=False
-            finally:self.writer_lock.release()
-            if not matches:return self.safe_now('manual profile mismatch',keep_armed_after_verified=True)
+        owner=getattr(self,'owner',None)
+        if owner is not None and not owner.arm_requested:
+            # Only a pending operator SAFE release may cause an unarmed
+            # heartbeat to write. A stale target/ownership bit is not authority.
+            if self.release_pending:return self.safe_now('retry pending operator SAFE release')
             return True
-        if self.last_intended_target is None:
-            if self.armed:return self.safe_now('armed without verified intent')
-            return True
-        if not self.writer_owned:
-            return False
+        # Resolve manual and automatic state only while holding the physical
+        # writer lock. A heartbeat can otherwise snapshot manual=None during
+        # manual_select's SAFE preflight, queue behind its writes, then assess
+        # the newly written manual profile as an automatic command with no
+        # AuthorizationRecord and incorrectly force SAFE.
+        if not self.writer_lock.acquire(timeout=2.0):
+            return self.safe_now('heartbeat readback writer timeout')
         try:
-            expected=None
-            expected_backup=None
-            observed_generation=None
+            # DISARM may have completed while this check waited for the writer.
+            if self.released:return True
+            if owner is not None and not owner.arm_requested:
+                if self.release_pending:return self.safe_now('retry pending operator SAFE release')
+                return True
+            if self.safety_pending:return self.safe_now('retry pending SAFE')
+            observed_generation=self.generation
+            manual=self.manual_authority
+            if manual is not None:
+                if manual['until']>0 and self.clock()>=manual['until']:
+                    return self.safe_now('manual profile expired',keep_armed_after_verified=True)
+                reason=self._manual_guard_reason(manual['mode'])
+                if self.generation!=observed_generation:return True
+                if reason:
+                    return self.safe_now('manual physical authority invalid',keep_armed_after_verified=True)
+                if not self.writer_owned:return False
+                try:matches=self._actual_matches_target(manual['target'])
+                except Exception:matches=False
+                if self.generation!=observed_generation:return True
+                if not matches:
+                    return self.safe_now('manual profile mismatch',keep_armed_after_verified=True)
+                return True
+
+            expected=self.last_intended_target
+            expected_backup=self.last_intended_backup
+            if expected is None:
+                if self.armed:return self.safe_now('armed without verified intent')
+                return True
+            if not self.writer_owned:return False
             intermediate=False
-            # Read device state first. A fresh actual SAFE match is a terminal
-            # heartbeat result and never duplicates executor preflight.
-            if not self.writer_lock.acquire(timeout=2.0):
-                return self.safe_now('heartbeat readback writer timeout')
-            try:
-                # Snapshot the published target and its generation only after
-                # obtaining the same serial lock used by completed transitions.
-                # Otherwise a heartbeat queued behind a reserve update could
-                # compare the new readback with the previous backup target.
-                expected=self.last_intended_target
-                expected_backup=self.last_intended_backup
-                observed_generation=self.generation
-                if expected is None:
-                    return self.safe_now('heartbeat missing intended profile')
-                values={k:self._read(k) for k in ('mode','export','pcs','charge','discharge')}
-                actual_safe=self._target_matches_values(values,SAFE)
-                actual_backup=self._read('backup')
-                backup_matches=(expected_backup is None or
-                    _matches_numeric_command(actual_backup,round(float(expected_backup),2)))
-                if actual_safe and expected==SAFE and backup_matches:return True
-                same=self._target_matches_values(values,expected)
-                same=same and backup_matches
-                if not same and self.transition_active and now_mono<self.transition_deadline_mono:
-                    intermediate=True
-            finally:self.writer_lock.release()
+            # Read device state using the target and generation published under
+            # this same lock; no transition can publish a different mode.
+            values={k:self._read(k) for k in ('mode','export','pcs','charge','discharge')}
+            actual_safe=self._target_matches_values(values,SAFE)
+            actual_backup=self._read('backup')
+            backup_matches=(expected_backup is None or
+                _matches_numeric_command(actual_backup,round(float(expected_backup),2)))
+            if actual_safe and expected==SAFE and backup_matches:return True
+            same=self._target_matches_values(values,expected)
+            same=same and backup_matches
+            if not same and self.transition_active and now_mono<self.transition_deadline_mono:
+                intermediate=True
+            # safe_now may request a generation while queued on writer_lock.
+            # Do not validate an observation from the prior generation.
+            if self.generation!=observed_generation:return True
+        except Exception:
+            return self.safe_now('heartbeat observation failed')
+        finally:self.writer_lock.release()
+        try:
             # A newer safety/dispatch generation may have completed while the
             # independent heartbeat was inspecting telemetry. Its observation
             # is obsolete; do not let it revoke the newer authority.
@@ -666,6 +687,10 @@ class Controller:
     def tick(self):
         with self.lock:
             if self.released:return
+            owner=getattr(self,'owner',None)
+            if owner is not None and not owner.arm_requested:
+                if self.release_pending:self.safe_now('retry pending operator SAFE release')
+                return
             if self.safety_pending:
                 self.safe_now('pending safety latch')
                 return
@@ -1026,6 +1051,24 @@ class Controller:
                     datetime.fromtimestamp(end,timezone.utc))
         except (AttributeError,TypeError,ValueError,OverflowError,OSError):return None
 
+    def _planned_ev_windows(self):
+        """Return effective forecast-only EV intervals and coverage status."""
+        provider=self.forecast
+        schedule=getattr(provider,'planned_ev_schedule',None)
+        if not callable(schedule):
+            oneoff=self._planned_ev_window()
+            return (() if oneoff is None else (oneoff,)),True
+        try:
+            report=schedule()
+            windows=tuple((datetime.fromtimestamp(float(a),timezone.utc),
+                           datetime.fromtimestamp(float(b),timezone.utc))
+                          for a,b in report.get('windows',()))
+            return windows,bool(report.get('complete',True))
+        except (AttributeError,TypeError,ValueError,OverflowError,OSError):
+            # The engine must not qualify a sale if an enabled recurring EV
+            # obligation could not be represented for the covered horizon.
+            return (),False
+
     def precompute_vo(self,slot,*,dispatch_override=None):
         started=self.clock();mono=time.perf_counter_ns();result=None;status='error'
         try:
@@ -1080,8 +1123,9 @@ class Controller:
                 d.charge_kw,d.discharge_kw,d.pcs_kw,d.site_import_kw,d.export_kw,
                 d.eta_charge,d.eta_discharge,d.eta_grid_charge,1.0,d.wear_c_kwh,
                 d.stored_sale_floor_c_kwh,d.curtailment_threshold_aud_kwh*100,p.cutoff*100)
+            planned_evs,ev_schedule_complete=self._planned_ev_windows()
             plan=vo(plant,engine_slots,next_pv_start=next_pv_start,next_pv_end=next_pv_end,
-                    planned_ev=self._planned_ev_window(),
+                    planned_evs=planned_evs,ev_schedule_complete=ev_schedule_complete,
                     q2_cycle_complete=self._q2_cycle_complete(engine_slots))
             self.precomputed_vo={'slot':slot,'at':self.clock(),'soc':p.soc,'floor':p.floor,
                 'dispatch':d,'snapshot':snap,'plan':plan}
@@ -1240,10 +1284,12 @@ class Controller:
         cached_matches=(using_precomputed and abs(cached['soc']-p.soc)<=1e-7 and
                         abs(cached['floor']-p.floor)<=1e-7)
         if not market_valid:
-            plan=(cached['plan'] if cached_matches else
-                  vo(engine_plant,engine_slots,next_pv_start=next_pv_start,next_pv_end=next_pv_end,
-                     planned_ev=self._planned_ev_window(),
-                     q2_cycle_complete=self._q2_cycle_complete(engine_slots)))
+            if cached_matches:plan=cached['plan']
+            else:
+                planned_evs,ev_schedule_complete=self._planned_ev_windows()
+                plan=vo(engine_plant,engine_slots,next_pv_start=next_pv_start,next_pv_end=next_pv_end,
+                        planned_evs=planned_evs,ev_schedule_complete=ev_schedule_complete,
+                        q2_cycle_complete=self._q2_cycle_complete(engine_slots))
             details={'decision':None,'q1_kwh':plan.q1_firm_need.kwh,
                 'q2_kwh':plan.q2_saleable_kwh,'q3_kwh':plan.q3_surplus_pv_kwh,
                 'q4_kwh':plan.q4_next_cycle_saleable_kwh if getattr(plan,"q4_recovery_available",True) else None,
@@ -1270,8 +1316,10 @@ class Controller:
         if cached_matches:
             plan=cached['plan'];decision=va(engine_plant,engine_slots,plan)
         else:
+            planned_evs,ev_schedule_complete=self._planned_ev_windows()
             plan,decision=decide(engine_plant,engine_slots,next_pv_start=next_pv_start,
-                                 next_pv_end=next_pv_end,planned_ev=self._planned_ev_window(),
+                                 next_pv_end=next_pv_end,planned_evs=planned_evs,
+                                 ev_schedule_complete=ev_schedule_complete,
                                  q2_cycle_complete=self._q2_cycle_complete(engine_slots))
         stage_details={'vo':{'status':'complete' if not plan.issues else 'invalid','issues':list(plan.issues)},
                        'va':{'status':'complete' if decision.intent!=Intent.SAFE_FALLBACK else 'ineligible',

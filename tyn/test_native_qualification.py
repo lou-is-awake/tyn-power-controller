@@ -279,14 +279,59 @@ class Qualification(TestCase):
         app.source.cache['buy'] = leg(.30)
         app.source.cache['fit'] = leg(.08)
         app.source.snapshot = lambda s: synthetic_snapshot(s, app.source.observe())
+        # Deterministically cover the race where the independent heartbeat
+        # observes the timer expiry just before the ordinary runtime wake.
+        # SAFE must remain a full boundary for this wake; auto dispatch may
+        # resume on a later wake from the current confirmed pair.
+        self.assertTrue(app.ctrl.heartbeat_check())
+        self.assertEqual(app.ctrl.reason,'SAFE_VERIFIED')
         app.wake({})
         self.assertEqual(app.d.get('manual_mode'),'auto')
         self.assertNotIn('manual_until',app.d)
         self.assertEqual(app.ctrl.reason,'SAFE_VERIFIED')
         self.assertEqual(app.ctrl.dev.values['mode'],'self')
         self.assertTrue(app.arm_requested)
+        # Automatic dispatch resumes on a later wake after this SAFE boundary,
+        # using the still-current confirmed price pair from the synthetic
+        # snapshot rather than the expired manual authority.
+        later=now+15
+        app.peer.t=later
+        for key,val,unit in (('pv',2000,'W'),('load',400,'W'),
+                             ('soc',70,'%'),('ac',0,'kW')):
+            app.source.cache[key]=row(later,val,unit)
+        app.wake({})
+        self.assertEqual(app.ctrl.reason,'VALUE_EXPORT')
+        self.assertEqual(app.ctrl.dev.values['mode'],'sell')
         app.stop()
         self.assertEqual(app.ctrl.dev.read('mode'),'self')
+
+    def test_native_runtime_wake_detects_manual_expiry_without_heartbeat(self):
+        endpoint,app=fixture(BASE,dispatch=synthetic_dispatch_settings(),
+                             synthetic_history=True)
+        self.addCleanup(lambda:None if app.closed else app.stop())
+        install_initial_states(endpoint,app)
+        app.connect()
+        app.safety_heartbeat.stop()
+        app.source.snapshot=lambda s:synthetic_snapshot(s,app.source.observe())
+        app.ctrl.arm()
+        until=app.manual_dispatch('charge_pv')
+        now=int(until+15);slot=now//300*300
+        app.peer.t=now
+        for key,val,unit in (('pv',2000,'W'),('load',400,'W'),
+                             ('soc',70,'%'),('ac',0,'kW')):
+            app.source.cache[key]=row(now,val,unit)
+        def leg(value):
+            return row(now,value,'$/kWh',start_time=ISO(slot),end_time=ISO(slot+300),
+                       estimate=False,data_source='polling',
+                       forecast=[dict(time=ISO(slot+j),value=value)
+                                 for j in (0,300,600,2400,4200)])
+        app.source.cache['buy']=leg(.30)
+        app.source.cache['fit']=leg(.08)
+        app.wake({})
+        self.assertEqual(app.d.get('manual_mode'),'auto')
+        self.assertEqual(app.ctrl.reason,'SAFE_VERIFIED')
+        self.assertEqual(app.ctrl.dev.values['mode'],'self')
+        self.assertTrue(app.arm_requested)
 
     def test_curtailment_threshold_units_and_neutral_caps(self):
         low, _, _, slot = direct_controller(fit=.005, threshold=.01)

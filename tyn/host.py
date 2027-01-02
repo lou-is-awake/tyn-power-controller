@@ -4,7 +4,7 @@ from datetime import datetime,time,timezone
 from zoneinfo import ZoneInfo
 from math import isfinite
 from runtime_types import Plant,Signal
-from forecaster import ForecastSettings
+from forecaster import ForecastProvider,ForecastSettings
 from bridge import raw_pair,HostForecast,iso
 
 ROLES='pv load soc remote grid running alarms backup buy fit api poll field today tomorrow third'.split()
@@ -349,6 +349,9 @@ class Source:
     def physical_snapshot(self,slot):
         """Build Vo's physical forecast without granting Amber/Va authority."""
         return self.snapshot(slot,require_confirmed_price=False)
+    def planned_ev_schedule(self):
+        """Expose the provider's effective forecast-only EV windows to Vo."""
+        return ForecastProvider(self.inputs,self.settings,clock=self.clock).planned_ev_schedule()
     def amber_horizon_on_grid(self,rows,signal):
         """Read latest paired Amber inputs onto an already-built Vo grid.
 

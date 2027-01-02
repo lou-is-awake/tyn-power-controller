@@ -141,6 +141,7 @@ class PhysicalPlan:
     next_cycle_complete: bool = True
     q4_recovery_available: bool = True
     q4_unavailable_reason: Optional[str] = None
+    ev_schedule_complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -582,6 +583,10 @@ def _economic_sale_allocation(plant: Plant, slots: list[Slot],
     if not slots:
         return empty
     slot_by_time = {slot.start: slot for slot in slots}
+    if not getattr(plan,"ev_schedule_complete",True):
+        # An enabled recurring EV obligation was actively omitted. Do not use
+        # pure-Q2 fallback to sell inventory against an unknown load.
+        return empty
     if not getattr(plan,"q4_recovery_available",getattr(plan,"next_cycle_complete",True)):
         # An incomplete Q4 forecast cannot establish conditional replacement
         # cost. Allocate proven Q2 stored surplus only, without booking a
@@ -733,6 +738,8 @@ def _best_future_fit_after_q2_allocation(slots: list[Slot], plan: PhysicalPlan,
 def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
        next_pv_end: Optional[int], current_pv_start: int = 0,
        planned_ev: Optional[tuple[datetime,datetime]] = None,
+       planned_evs: Optional[tuple[tuple[datetime,datetime],...]] = None,
+       ev_schedule_complete: bool = True,
        q2_cycle_complete: Optional[bool] = None) -> PhysicalPlan:
     issues = _valid(plant, slots)
     valid_boundaries=(0<=current_pv_start<=next_pv_start<=len(slots) and
@@ -796,7 +803,9 @@ def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
     # to the dynamic sell cutoff plus five points. Start from the scheduled
     # dawn reserve after releasing all Q2, capped by the actually projected
     # inventory so the calculation never invents stored energy.
-    if q2<=1e-9:
+    if not ev_schedule_complete:
+        q4_unavailable_reason='a recurring EV occurrence could not be resolved in covered Sydney local time'
+    elif q2<=1e-9:
         q4_recovery_available=True
     elif 0 < next_pv_start < len(slots):
         dawn_reserve=_slot_reserve_kwh(plant,slots[next_pv_start])
@@ -807,14 +816,27 @@ def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
         forecast_end=(slots[next_pv_end-1].start+timedelta(minutes=slots[next_pv_end-1].minutes)
                       if next_pv_end is not None and next_pv_start<next_pv_end<=len(slots) else None)
         ev_end_after=None
-        if planned_ev is not None:
-            ev_start,ev_end=planned_ev
-            dawn_at=slots[next_pv_start].start
-            dawn_end=slots[next_pv_end-1].start+timedelta(minutes=slots[next_pv_end-1].minutes) if forecast_end else None
+        if planned_evs is None:
+            ev_windows=[] if planned_ev is None else [planned_ev]
+        else:
+            ev_windows=list(planned_evs)
+            if planned_ev is not None and planned_ev not in ev_windows:ev_windows.append(planned_ev)
+        dawn_at=slots[next_pv_start].start
+        dawn_end=slots[next_pv_end-1].start+timedelta(minutes=slots[next_pv_end-1].minutes) if forecast_end else None
+        relevant_ends=[]
+        for ev_window in ev_windows:
+            if (not isinstance(ev_window,(tuple,list)) or len(ev_window)!=2 or
+                    not isinstance(ev_window[0],datetime) or not isinstance(ev_window[1],datetime) or
+                    ev_window[1]<=ev_window[0]):
+                q4_unavailable_reason='an EV forecast interval is invalid'
+                continue
+            ev_start,ev_end=ev_window
             if ev_end>dawn_at and (dawn_end is None or ev_start<dawn_end):
                 if dawn_end is None or ev_end>dawn_end:
-                    q4_unavailable_reason='committed EV plan ends after the covered tomorrow PV period'
-                else:ev_end_after=ev_end
+                    q4_unavailable_reason='committed or recurring EV plan ends after the covered tomorrow PV period'
+                else:
+                    relevant_ends.append(ev_end)
+        if relevant_ends:ev_end_after=max(relevant_ends)
         if (start_soc+1e-9>=target_soc and ev_end_after is None and
                 (next_pv_end is None or next_pv_start>=next_pv_end)):
             q4_recovery_available=True
@@ -882,7 +904,7 @@ def vo(plant: Plant, slots: list[Slot], *, next_pv_start: int,
                         q4_availability, q4_slot_capacity,
                         replacement_obligation, load_reserved_obligation,
                         tuple(flows), (), next_cycle_complete,q4_recovery_available,
-                        q4_unavailable_reason)
+                        q4_unavailable_reason,bool(ev_schedule_complete))
 
 
 def _q2_grid_load_obligation(slots: list[Slot], plant: Plant,
@@ -1319,7 +1341,11 @@ def _profitable_extra_q2_kwh(plant: Plant, slots: list[Slot], plan: PhysicalPlan
 def decide(plant: Plant, slots: list[Slot], *, next_pv_start: int,
            next_pv_end: Optional[int],
            planned_ev: Optional[tuple[datetime,datetime]] = None,
+           planned_evs: Optional[tuple[tuple[datetime,datetime],...]] = None,
+           ev_schedule_complete: bool = True,
            q2_cycle_complete: Optional[bool] = None) -> tuple[PhysicalPlan, Decision]:
     p = vo(plant, slots, next_pv_start=next_pv_start, next_pv_end=next_pv_end,
-           planned_ev=planned_ev,q2_cycle_complete=q2_cycle_complete)
+           planned_ev=planned_ev,planned_evs=planned_evs,
+           ev_schedule_complete=ev_schedule_complete,
+           q2_cycle_complete=q2_cycle_complete)
     return p, va(plant, slots, p)

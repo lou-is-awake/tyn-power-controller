@@ -210,6 +210,11 @@ class IndependentSafety(unittest.TestCase):
         app=self.start_active()
         app.ctrl.intent_hard_deadline_mono=time.monotonic()+.06
         app.ctrl.intent_deadline_mono=app.ctrl.intent_hard_deadline_mono
+        # Keep the immutable authorization cap aligned with the short
+        # synthetic expiry; a critical heartbeat before that boundary may
+        # renew only its separate SOC lease.
+        app.ctrl.authorization=replace(app.ctrl.authorization,
+            expires_monotonic=app.ctrl.intent_hard_deadline_mono)
         app.safety_heartbeat.request_check()
         # Hold the same lock used by synchronous planning and consume CPU. The
         # independent heartbeat must still run and verify SAFE before release.
@@ -864,14 +869,30 @@ class IndependentSafety(unittest.TestCase):
         self.assertTrue(app.ctrl.heartbeat_check(time.monotonic()))
         self.assert_safe_device(app)
 
-    def test_external_export_mismatch_is_safed_even_while_disarmed(self):
+    def test_external_mismatch_after_verified_disarm_is_not_reasserted(self):
         app=self.start_active()
-        app.stop()
-        app.ctrl.writer_owned=True
-        app.ctrl.last_intended_target=app.ctrl.last_intended_target.__class__(export=0.0)
-        app.ctrl.dev.values['export']=10.0
-        self.assertTrue(app.ctrl.heartbeat_check(time.monotonic()))
-        self.assertEqual(app.ctrl.dev.read('export'),0.0)
+        app.safety_heartbeat.stop()
+        self.assertTrue(app.safe(operator_release=True))
+        c=app.ctrl
+        before=list(c.dev.log)
+        # The prior test treated an externally changed mode after DISARM as
+        # permission to issue another SAFE write. A verified operator release
+        # relinquishes TYN's command authority, so stale process flags and
+        # readback mismatch must not restart the executor or heartbeat path.
+        c.released=False
+        c.writer_owned=True
+        c.armed=True
+        c.last_intended_target=c.last_intended_target.__class__(
+            mode='sell',export=10.0,pcs=12.0,charge=16.8,discharge=8.5)
+        c.dev.values.update(mode='sell',export=10.0,pcs=12.0,
+                            charge=16.8,discharge=8.5)
+        self.assertTrue(c.heartbeat_check(time.monotonic()))
+        c.tick()
+        self.assertEqual(c.dev.log,before)
+        self.assertEqual(c.dev.read('mode'),'sell')
+        self.assertEqual(c.dev.read('export'),10.0)
+        c.armed=False
+        c.released=True
 
 
 @unittest.skipUnless(os.environ.get('TYN_LONG_SAFETY_STRESS')=='1',

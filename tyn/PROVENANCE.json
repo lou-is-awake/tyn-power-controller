@@ -1,13 +1,14 @@
 {
   "project": "TYN Power Controller",
   "display_name": "TYN Power Controller",
-  "version": "1.0.8",
-  "candidate_status": "Version 1.08 source; offline checks passed; no live installation claimed.",
+  "version": "1.1.0",
+  "display_version": "Version 1.1.0",
+  "candidate_status": "Private source candidate, qualified offline; rendered acceptance and explicit release/deployment approval pending.",
   "source_basis": {
     "repository": "https://github.com/lou-is-awake/tyn-power-controller",
-    "baseline_commit": "79398abc4cd9bfaf656d66a6b6cad6e43de23b4f"
+    "baseline_commit": "13fbc63fd3bcf3f75622eb92c8c69d2ac4c41ec8"
   },
-  "change": "Recover native input subscriptions; report persistent health faults independently; reconstruct qualified adaptive PV and seven-day base load using bounded HA Recorder reads; reconcile current PV diagnostics. Existing economic rules, ARM/DISARM, actuator guards and heartbeat cadence retained.",
+  "change": "Completed DISARM observer mode; independent executor/heartbeat authority guards and manual transition/expiry race corrections; opt-in recurring EV forecast with durable draft/apply, calibrated power and Q4 coverage qualification; dashboard controls/readbacks, distinct settings, EV and AC forms; read-only held-PV-zero chart reconstruction; full SemVer display.",
   "source_handling": {
     "credentials_in_package": false,
     "site_entity_ids_in_package": false,
@@ -15,30 +16,47 @@
     "test_data": "synthetic only"
   },
   "verification": {
-    "status": "Offline regression checks passed; no current-release live HA installation, hardware qualification, container-image build or desktop/landscape browser review claimed.",
+    "status": "Integrated offline source qualification passed; real desktop/landscape browser review and live HA commissioning remain open.",
     "focused": {
-      "command": "python3 -B -m unittest test_reconnect_and_watchdog test_authoritative_profile test_recorder_recovery test_recorder_recovery_apply test_recorder_history_transport test_pv_learning_retention test_observe_preview_and_transactions test_docker_stage test_ha_app.HAAppTests.test_cold_start_missing_zone_recovers_on_fresh_connection -q",
-      "run": 85,
-      "passed": 85,
+      "command": "python3 -B -m unittest test_disarm_observer test_ev_weekly_schedule test_dashboard_backend_safety test_dashboard_ui_revision test_dashboard_two_chart test_observe_preview_and_transactions test_heartbeat_retention test_native_qualification test_docker_stage -q",
+      "run": 118,
+      "passed": 118,
       "skipped": 0,
       "failed": 0
     },
     "full": {
       "command": "python3 -B -m unittest discover -q",
-      "run": 419,
-      "passed": 417,
+      "run": 461,
+      "passed": 459,
       "skipped": 2,
       "failed": 0
+    },
+    "opt_in_heartbeat_stress": {
+      "command": "TYN_LONG_SAFETY_STRESS=1 python3 -B -m unittest test_independent_safety.LongSafetyStress -q",
+      "run": 2,
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "seconds": 180.081
+    },
+    "manual_transition_stress": {
+      "cycles": 500,
+      "passed": 500,
+      "failed": 0,
+      "fixture": "synthetic native Runtime and Fake gateway"
     },
     "renderer": {
       "command": "dashboard_html pipe to node test_dashboard_chart_render.js",
       "passed": true
     },
-    "desktop_landscape_render": "not repeated; current adaptive-model diagnostic metadata changed, chart renderer passed",
+    "http_ingress": {
+      "passed": true,
+      "scope": "native fake gateway, recurring schedule stage/apply, token conflict, invalid payload, no actuation after completed DISARM"
+    },
+    "desktop_landscape_render": "not completed; browser binary unavailable, download blocked, cloud loopback refused",
     "live_commissioning": false,
     "production_operations": false,
     "container_image_build": false,
     "github_writes_during_verification": false
-  },
-  "display_version": "Version 1.08"
+  }
 }

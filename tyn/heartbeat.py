@@ -15,6 +15,11 @@ class IndependentHeartbeat(threading.Thread):
         self.period=float(period)
         self.stop_event=threading.Event()
         self.critical_event=threading.Event()
+        self.active_event=threading.Event()
+        owner=getattr(controller,'owner',None)
+        if (owner is None or getattr(owner,'arm_requested',False) or
+                getattr(controller,'release_pending',False)):
+            self.active_event.set()
         self.deadlines=[]
         self.scheduled_deadlines=[]
         self.periodic_lateness=[]
@@ -25,16 +30,37 @@ class IndependentHeartbeat(threading.Thread):
 
     def request_check(self):
         # Critical events do not reset the fixed periodic deadline.
-        self.critical_event.set()
+        if self.active_event.is_set():self.critical_event.set()
+
+    def set_active(self,active):
+        """Schedule checks only while ARM or an explicit SAFE release is live."""
+        was_active=self.active_event.is_set()
+        if active:self.active_event.set()
+        else:self.active_event.clear()
+        # Only wake on a scheduling-state transition. SAFE verification during
+        # an already-active manual command must not enqueue a duplicate check
+        # that races the command's just-published profile.
+        if bool(active)!=was_active:self.critical_event.set()
 
     def stop(self, timeout=2.0):
-        self.stop_event.set(); self.critical_event.set()
+        self.stop_event.set(); self.active_event.set(); self.critical_event.set()
         if self.is_alive(): self.join(timeout)
         return not self.is_alive()
 
     def run(self):
         deadline=time.monotonic()+self.period
         while not self.stop_event.is_set():
+            if not self.active_event.is_set():
+                self.critical_event.clear()
+                # Park until ARM/release-pending or stop. active_event is set
+                # by both transitions, so a signal between the check and wait
+                # is retained by Event and cannot be lost.
+                self.active_event.wait()
+                if self.stop_event.is_set():break
+                # Time spent deliberately paused in DISARM is not missed
+                # heartbeat time. Start a fresh periodic interval on re-arm.
+                deadline=time.monotonic()+self.period
+                continue
             auth=getattr(self.controller,'authorization',None)
             expires=(min(getattr(auth,'expires_monotonic',0.0),
                          getattr(self.controller,'intent_deadline_mono',0.0))
@@ -45,6 +71,7 @@ class IndependentHeartbeat(threading.Thread):
             if event:
                 self.critical_event.clear()
                 if self.stop_event.is_set(): break
+                if not self.active_event.is_set():continue
                 self._check(periodic=False)
                 # A safety check may have renewed a source-owned SOC lease.
                 # Re-read the effective wake after that check so an already
@@ -55,22 +82,26 @@ class IndependentHeartbeat(threading.Thread):
                          if auth is not None and getattr(self.controller,'armed',False) else 0.0)
             now=time.monotonic()
             if expires>0 and now>=expires and now<deadline:
-                self._check(periodic=False)
+                if self.active_event.is_set():self._check(periodic=False)
             if now>=deadline:
-                self.scheduled_deadlines.append(deadline)
-                self._check(periodic=True,scheduled_deadline=deadline)
+                if self.active_event.is_set():
+                    self._check(periodic=True,scheduled_deadline=deadline)
                 deadline+=self.period
                 now=time.monotonic()
-                while deadline<=now:
+                while deadline<=now and self.active_event.is_set():
                     self.missed+=1
                     deadline+=self.period
 
     def _check(self, *, periodic, scheduled_deadline=None):
+        if not self.active_event.is_set():return
         started=time.monotonic()
         before=getattr(self.controller,'safety_verified_at',None)
         if periodic:
+            self.scheduled_deadlines.append(float(scheduled_deadline)
+                if scheduled_deadline is not None else started)
             self.deadlines.append(started)
-            self.periodic_lateness.append(started-float(scheduled_deadline))
+            self.periodic_lateness.append(started-(float(scheduled_deadline)
+                if scheduled_deadline is not None else started))
         try:self.controller.heartbeat_check(started)
         except BaseException as exc:self.last_error=type(exc).__name__
         finally:

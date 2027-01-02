@@ -1,6 +1,6 @@
-# TYN Power Controller — Version 1.08
+# TYN Power Controller — Version 1.1.0
 
-> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime is Version 1.08 (Supervisor version `1.0.8`). This maintenance release reconnects after native input interruptions, provides persistent health warnings, and recovers adaptive PV and household-load evidence from Home Assistant Recorder. Existing Vo/Va rules and authority checks are retained. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
+> **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. The App/runtime and Supervisor version are `1.1.0`. This release separates DISARM observation from actuation, adds optional recurring EV forecasts, and reorganises the dashboard around operation, readback and staged configuration. The prior native-input recovery, health warnings and Recorder-backed learning remain. See [`tyn/CHANGELOG.md`](tyn/CHANGELOG.md) for the concise release history. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
 **Hardware scope: Sigenergy SigenStor.** TYN was developed against a Sigenergy system exposed to Home Assistant via sigenergy2mqtt. Its executor uses Sigenergy's EMS work-mode semantics and claims no compatibility with any other inverter brand. Other Sigenergy owners can configure their own entity bindings, subject to verifying their installation-specific limits, mode options, readbacks and protection settings; no model or firmware support matrix is claimed.
 
@@ -14,6 +14,8 @@ EV and AC plans are forecast assumptions and preferences. They are not, by
 themselves, commands to start a charger or operate air conditioning. TYN’s
 separate inverter control capability requires documented control bindings and
 a human-approved, single-owner commissioning handover.
+
+After explicit DISARM, TYN first completes the verified SAFE handover. It then continues to observe, forecast and calculate Vo/Va for debugging and data continuity, with no actuator executor or heartbeat checks. The displayed calculation is advisory, not an executed command. Stop the App using Home Assistant’s normal App Stop function if the process itself should cease. Each weekday EV forecast can be independently enabled, with a persistent time and duration. All seven rules are disabled on new installations and upgrades until deliberately applied. AC weather forecasting remains automatic; manual AC expectations apply to the current assessment day, not a new weekly schedule.
 
 TYN presents two related views:
 
@@ -42,9 +44,7 @@ This describes the known configuration shape, not a hardware or regional
 support matrix. Exact inverter model and firmware, electrical topology,
 retailer plan, tariff region, HA/Supervisor version and upstream integration
 versions are not certified here. The developer previously reported this exact
-Version 1.05 code in use on one installation. That historical report is not
-evidence of Version 1.08 use or hardware qualification; release regression
-tests are synthetic and offline.
+Version 1.0.5 code in use on one installation. That historical report is not evidence of 1.1.0 live operation or hardware qualification. See the current verification summary for the precise scope of offline tests.
 
 The release manifest targets amd64 Home Assistant Supervisor Apps, HA API
 access and Supervisor ingress. It declares no host networking or host port.
@@ -58,7 +58,7 @@ The executor's five EMS option strings and command meanings are specific to Sige
 
 ## Install, observe, and commission
 
-Install through the Home Assistant Apps repository workflow if the Supervisor can access the source, or use a local App checkout. TYN is not an official Home Assistant Store listing. Fork and adapt the source before commissioning on a different installation.
+Install through the Home Assistant Apps repository workflow if the Supervisor can access the stable default branch (`main`), or use a local App checkout. The `dev` branch is for source development and offline QA; do not add it as a second live App repository or use it to bypass commissioning. TYN is not an official Home Assistant Store listing. Fork and adapt the source before commissioning on a different installation.
 
 Start with the [installation prerequisite checklist](INSTALLATION.md), then follow [`tyn/SETUP_GUIDE.md`](tyn/SETUP_GUIDE.md). The App starts manually,
 observe-only and disarmed, with empty control and legacy maps. Read

@@ -1,4 +1,4 @@
-# Setup and first start — Version 1.08
+# Setup and first start — Version 1.1.0
 
 > **As-is, operator-configured reference implementation. Not recommended for plug-and-play installation.** No support commitment, promised updates or compatibility guarantee. Inspect, adapt and validate the code before commissioning. The licence defines reuse rights, not this operational guidance.
 
@@ -31,14 +31,14 @@ The App configuration schema includes twelve options:
 | `control_bindings` | `"{}"` | JSON string for commissioning-only write/readback aliases |
 | `legacy_bindings` | `"{}"` | JSON string for optional one-time legacy import |
 | `profile_seed` | `"{}"` | JSON string for optional validated profile import |
-| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.08 does not publish a TYN EV sensor |
+| `ev_reporting_enabled` | `false` | Retained for persisted-configuration compatibility; Version 1.1.0 does not publish a TYN EV sensor |
 | `legacy_notifications_retired` | `false` | Notification migration guard |
 | `health_notifications_enabled` | `true` | Independent health and planned-EV overrun notifications |
 | `health_fault_reminder_minutes` | `30` | Persistent health warning repeat interval (30–1440 minutes); existing installations use 30 if omitted. |
 | `notify_service` | `""` | Optional HA notification service name |
 | `notify_target_kind` | `entity` | `entity` for a native `notify.*` entity (uses `notify.send_message`); `service` for a legacy service alias such as `notify.example_mobile` |
 
-For initial startup, provide all 22 required native roles. Nine optional roles are `fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, `ev_energy`, and `soc_liveness`. EV power and cumulative energy must be supplied together; grid power is for charts only. `battery_power` and `soc_liveness` are independent optional evidence paths for qualifying a valid held SOC; neither supplies an SOC value. Keep control and legacy maps `{}` for a clean, observe-only install. Health notifications use their own option and the configured `notify_service`; they do not retire or replace the independent native EV start/stop notification owner. Keep `notify_target_kind: entity` for the v1.00 default. Set it to `service` only when the configured alias is an item in HA's notify service catalog rather than a `notify.*` entity. The service path is restricted to the configured `notify` alias and receives only `title` and `message`.
+For initial startup, provide all 22 required native roles. Nine optional roles are `fallback`, `dew`, `humidity`, `room`, `battery_power`, `grid_power`, `ev_power`, `ev_energy`, and `soc_liveness`. EV power and cumulative energy must be supplied together; grid power is for charts only. `battery_power` and `soc_liveness` are independent optional evidence paths for qualifying a valid held SOC; neither supplies an SOC value. Keep control and legacy maps `{}` for a clean, observe-only install. Health notifications use their own option and the configured `notify_service`; they do not retire or replace the independent native EV start/stop notification owner. Keep `notify_target_kind: entity` for the v1.0.0 default. Set it to `service` only when the configured alias is an item in HA's notify service catalog rather than a `notify.*` entity. The service path is restricted to the configured `notify` alias and receives only `title` and `message`.
 
 For actual EV metering, use the normal upstream charger/circuit instantaneous
 power entity and its companion cumulative energy entity. Power accepts W or
@@ -83,4 +83,6 @@ Use the exact 24 helper means only when the existing Recorder automation trace p
 
 Upgrade using the normal Supervisor App update workflow after backing up app-owned data. Existing option values, EV plans, calibration, learned profiles, and other saved settings remain in the app configuration and `/data` state. The optional native EV meter bindings are not inserted automatically into an existing `native_bindings` object; configure `ev_power` and `ev_energy` together only when established upstream meter entities are available. Existing external EV meter/session/notification automations remain independently owned. `soc_liveness` is also optional and is not added automatically. First-run and restart ARM intent remains durable; saved ARM is re-evaluated through SAFE and current authority checks rather than replaying an old command.
 
-Version 1.08 introduces no new required entity bindings or commissioning step. The optional persistent-fault reminder interval defaults to 30 minutes for existing installs. Existing ownership and restart authority checks remain in place. Confirm the configured source sensors have Recorder history and hourly power statistics; an App restart does not require re-seeding a valid prior profile.
+Seven new recurring EV forecast rows are prefilled at 21:00 Sydney local for two hours but are all disabled, including on upgrade. A user must enable the desired days, stage the schedule and Apply it. Disabling a day preserves its saved time and duration. Existing one-off plans, calibration and learned profiles are retained. No charger commands, new entity bindings or re-commissioning are introduced by this preference.
+
+Version 1.1.0 introduces no new required entity bindings or commissioning step. The existing optional persistent-fault reminder interval defaults to 30 minutes for existing installs. Existing ownership and restart authority checks remain in place. Confirm the configured source sensors have Recorder history and hourly power statistics; an App restart does not require re-seeding a valid prior profile.

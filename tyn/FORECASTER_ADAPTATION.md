@@ -1,4 +1,4 @@
-# Forecaster adaptation for your household — Version 1.08
+# Forecaster adaptation for your household — Version 1.1.0
 
 TYN is an **as-is, operator-configured reference implementation**, not plug-and-play energy software. It has no support commitment, promised updates, or compatibility guarantee. Functionality beyond an example installation is unvalidated. This guide explains how a technically capable user can study and adapt the forecast model for their own installation; it does not certify that adaptation as safe or accurate.
 
@@ -6,7 +6,7 @@ TYN’s product goal is to automate electricity buying and selling around househ
 
 ## Read the implementation first
 
-This guide describes the forecast model used by TYN Version 1.08. Review any differences against the exact source you run. Use these files as the source of truth:
+This guide describes the forecast model used by TYN Version 1.1.0. Review any differences against the exact source you run. Use these files as the source of truth:
 
 - [`forecaster.py`](forecaster.py): `ForecastSettings`, `ForecastInputs`, pure `Forecast`, PV and load composition, `tyn.forecast.v1` output.
 - [`migration.py`](migration.py): seven-day profile compilation, BOM weather assessment, evening AC intervals, EV session estimate, validated profile seed, PV learning qualification.
@@ -45,7 +45,7 @@ The source expects AC power in kW and weather as hourly temperature in °C and h
 The implementation combines observed AC phase, owner heat/cool/sustain expectations, optional schedule rules, weather assessment, and manual overrides:
 
 - Default `ForecastSettings` values include a 07:30 local hard cutoff, 3 kW AC cap, 1.5-hour cooling allowance, 2.5 kW sustain cap, and no explicit `ac_schedule_rules`.
-- The dashboard exposes a staged AC cutoff and a JSON schedule. A schedule contains at most 20 rules with `days`, `start_local`, `end_local`, `mode` (`heating`, `cooling`, or `sustain`), and `kw` from 0 to 3. These settings are staged, validated, and saved to App-owned settings; they are not `config.yaml` fields.
+- Settings exposes the staged morning AC cutoff, which defaults to 07:30. Enter the time AC typically switches off in the morning, whether automatic or manual; blank defaults to 07:30. This informs the weather forecast and does not command the AC. The EV & AC view preserves the automatic weather assessment and today-only overrides. The legacy optional AC schedule schema remains for compatibility with saved configuration; the 1.1.0 dashboard does not create new weekly AC schedules or erase previously saved rules.
 - The evening assessor in `migration.py` looks at BOM hourly conditions. Heating qualification uses a sufficiently covered forecast from around 23:00 through 07:30 and a minimum temperature at or below 9°C. Cooling considers temperature/RH in the local afternoon/evening window: at least 27°C, or at least 24°C with calculated dew point at least 17°C.
 - Generated heating/cooling intervals use source constants (including 1.1/2.0 kW early segments and 0.7/1.0 kW later segments) and remain bounded by the forecaster cap and the hard cutoff. The forecast test records the expected 07:30 cutoff.
 - Manual heat/cool expectations and AC schedules affect the forecast. Temporary overrides have explicit expiry and do not remove the hard cutoff. The established AC assessment day is 09:00 Sydney time to the following 09:00.
@@ -62,13 +62,17 @@ The household learning input is decomposed from total measured site load using t
 
 ## EV forecast and conversion assumptions
 
-The App has a staged EV plan form with planning method (`SOC` or `Duration`), scheduled Sydney-local start time, start and target SOC, and duration. Fresh-install preferences include 20% start SOC, 80% target SOC, 3 hours duration, and 1.25 kWh per SOC percentage point. These are defaults, not observations or universal battery characteristics.
+The App has a staged EV plan form with planning method (start and target EV SoC or duration), scheduled Sydney-local start time, EV SoC values, and duration. Fresh-install preferences include 20% start SOC, 80% target SOC, 3 hours duration, and 1.25 kWh per SOC percentage point. These are defaults, not observations or universal battery characteristics.
 
 EV plan power continues to use the existing charger-current, calibration-factor, and SOC/duration settings. When live metering is configured, actual session power and energy come from native HA inputs; the planning calibration does not synthesize a second live meter.
 
 Actual EV session power and energy come from the optional paired native EV meter: instantaneous charger/circuit power (W or kW) and cumulative energy (Wh or kWh). Session energy is a cumulative-meter delta; genuine zero and unavailable remain distinct, and a reset or gap is not converted into energy. The meter pair is optional in the schema for EV-free setups, but both readings are required for actual EV session reporting. If only power is natively exposed, an existing independently owned HA cumulative-energy meter may be used after its source, unit and cumulative semantics are verified; TYN does not estimate actual session energy. The native EV measurement path has no ongoing load-minus-AC session detector or duplicate TYN EV meter. A one-time legacy saved-session handover check may use the stored session baseline during migration; it is not the native meter source or a continuing detector fallback. The configured paired meter remains authoritative for live native measurements. The active measured session and committed forecast plan are combined by maximum, not added twice.
 
-Adapt charger current, measured voltage assumptions, conversion factor, battery energy-per-SOC, start/target SOC, duration, and schedule to the actual charger/vehicle and measurement boundary. Do not treat the EV plan as a charger command. Version 1.08 has no TYN EV power sensor publisher.
+Adapt charger current, measured voltage assumptions, conversion factor, battery energy-per-SOC, start/target SOC, duration, and schedule to the actual charger/vehicle and measurement boundary. Do not treat the EV plan as a charger command. Version 1.1.0 has no TYN EV power sensor publisher.
+
+### Recurring EV forecast
+
+The seven app-owned weekly rows contain an ISO weekday abbreviation (`mon` … `sun`), boolean `enabled`, Sydney-local `start_local` (`HH:mm` at a 15-minute boundary), and elapsed `duration_hours` (0.5–24 hours in half-hour increments). Defaults are disabled, 21:00 and two hours. Stage and Apply persist all seven together; disabling a row retains its time and duration. The forecast expands only relevant occurrences in covered source intervals, including cross-midnight and week boundaries. Ambiguous or nonexistent DST starts are omitted with diagnostics rather than shifted or guessed; an unresolved obligation cannot qualify a stored-energy fallback sale. A committed one-off forecast supersedes any overlapping recurring occurrence, including its non-overlapping tail. Concurrent overlapping recurrent intervals describe one charger, not additive power. Live native power and a planned load use their maximum, not their sum. Recurring power uses the same calibrated charger estimate and ceiling as the one-off, while the already committed one-off retains its booked power. No recurrence creates a physical EV session, command or additional meter.
 
 ## PV forecast and correction layers
 
@@ -100,7 +104,8 @@ Adapt site geometry, shade horizon and the calibration boundary only after compa
 | Basic 24-hour load profile | Runtime Recorder learner or validated `profile_seed` | Learned/seeded values; not a free-form config option. |
 | EV timing and target plan | Dashboard EV plan stage/commit | Forecast plan, not an appliance command. |
 | EV charger A, factor, kWh/SOC | Dashboard settings draft (`dashboard.py`) | Validated and committed explicitly, also while armed. |
-| AC cutoff and schedule rules | Dashboard settings draft | Validated and committed explicitly, also while armed. Schedule schema is in `dashboard.py::_rules_parse`. |
+| AC morning cutoff | Dashboard Settings draft | Validated and committed explicitly, also while armed; blank defaults to 07:30. Legacy AC schedule rules are retained, not editable through this view. |
+| Weekly EV forecast | EV & AC staged `ev_schedule_rules` | Seven days, enabled individually, persisted only on Apply; forecast only. |
 | Shading/adaptive toggles | Dashboard forecast options draft | Validated and persisted. |
 | Model constants, weather thresholds, horizon points, detector behavior | `forecaster.py`, `migration.py`, `elevated.py` in a user fork | Source change; requires code review, focused tests, and installation validation. |
 | Vo/Va semantics and output contract | `forecaster.py`, bridge/engine consumers | Preserve contract; model tuning is not permission to rewrite safety or decision gates. |
@@ -119,8 +124,7 @@ A forecast adaptation must preserve valid `tyn.forecast.v1` data:
 Q1–Q4 are physical/value inputs to the existing Vo/Va contract, not new
 forecast inputs: Q4 is a subset of Q2 based on chronological P50 PV, timestamped
 total load, the reserve glide, plant limits, and any committed EV load. With
-an EV plan, recovery to the dynamic normal sell cutoff plus five percentage
-points is assessed after the plan ends. A fully covered but physically
+an effective EV plan, including recurring occurrences overlapping the next PV period, recovery to the dynamic normal sell cutoff plus five percentage points is assessed after the last applicable interval ends. A fully covered but physically
 unreachable target resolves to zero Q4; incomplete forecast coverage remains
 unavailable. Va keeps Q2−Q4 conditional on actual forecast grid-to-load
 replacement obligations and price coverage. Do not treat the target as a
@@ -151,10 +155,10 @@ Before asking an AI assistant to inspect a fork:
 
 ## Evidence and boundaries
 
-Version 1.05 regression evidence is synthetic and offline. `test_native_ev_meter.py` and `test_native_lifecycle.py` cover cumulative-meter session deltas, reset/unavailability handling, restart continuity and plan/load overlap. `test_forecast_provider.py` covers base/AC/EV composition, cutoff and schedule behavior, seven-day profile qualification, PV corrections and validity, and timestamp-bounded horizons. `test_elevated.py` covers event detection and complete-bucket handling. These tests are not household backtesting or general hardware qualification. Exact counts and historical candidate results remain in `RELEASE_TEST_SUMMARY.md`.
+Historical Version 1.0.5 regression evidence and current Version 1.1.0 tests are synthetic and offline. `test_ev_weekly_schedule.py` covers persisted defaults, calibration, recurring overlap/DST and Q4 qualification. `test_native_ev_meter.py` and `test_native_lifecycle.py` cover cumulative-meter session deltas, reset/unavailability handling, restart continuity and plan/load overlap. `test_forecast_provider.py` covers base/AC/EV composition, cutoff and schedule behavior, seven-day profile qualification, PV corrections and validity, and timestamp-bounded horizons. `test_elevated.py` covers event detection and complete-bucket handling. These tests are not household backtesting or general hardware qualification. Exact counts and historical candidate results remain in `RELEASE_TEST_SUMMARY.md`.
 
 No hardware, tariff, integration, or forecast accuracy qualification is claimed here.
 
-## Native EV measurement in Version 1.08
+## Native EV measurement in Version 1.1.0
 
 For actual EV measurement, bind `ev_power` to the normal upstream charger/circuit instantaneous power sensor and `ev_energy` to its companion cumulative-energy meter. Supply both together. If the source only exposes power, a verified cumulative kWh entity from an existing independent HA integration may serve as the companion binding; do not synthesize a TYN meter or silently estimate actual energy. With no pair, EV planning and its forecast load still work while actual EV session measurement remains unavailable. Valid unchanged power and true zero differ from unavailable input; resets and gaps remain visible. Whole-house measured load already includes EV and is decomposed once for learning. A live session and overlapping committed plan use the maximum contribution, not their sum.
