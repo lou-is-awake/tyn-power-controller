@@ -2,7 +2,7 @@
 
 TYN is an operator-configured Home Assistant App. Before installing, check whether Home Assistant already exposes the required data and, if you intend to commission control, the matching Sigenergy EMS controls. TYN maps existing entities; it does not install or replace the upstream integrations. The executor is Sigenergy-specific and does not claim compatibility with another inverter brand.
 
-## 1. Do you have the requisite inputs?
+## 1. Requisite inputs
 
 | Source | Default integration used by the reference installation | Required data in Home Assistant |
 |---|---|---|
