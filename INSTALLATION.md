@@ -16,6 +16,12 @@ TYN is an operator-configured Home Assistant App. Before installing, check wheth
 
 Optional native EV instantaneous power and cumulative energy must be mapped as a pair if actual EV session reporting is required; ordinary EV planning can operate without that pair. Optional room, humidity, dew-point, fallback weather, grid-power and SOC-liveness evidence are described in the same bindings reference. A missing optional input must remain missing, not be replaced by a fabricated sensor.
 
+### Household load and separately metered loads
+
+The single total household power meter is authoritative and includes the AC and EV consumption within its metering boundary. For the basic-load profile, Version 1.08 subtracts the measured EV load when the optional meter pair is supplied and subtracts measured AC load above the model's 12 W standby allowance. It then represents separately forecast AC and EV loads as additions to the basic-load profile. The measured household total itself is never changed. Without the EV meter pair, historical EV consumption remains part of the total-home-derived profile; manual EV forecasting is still available in 1.08. A configured but unavailable meter is not treated as zero.
+
+**Current limitation:** Version 1.08 requires a separate AC meter to build the profile. Operating without standalone AC metering is not yet supported. Separate AC/EV optimisation should ultimately be optional; do not mistake the intended design for current functionality or supply a guessed zero-power entity just to satisfy a required binding.
+
 ## 2. Do you intend to control the Sigenergy EMS?
 
 If not, install in observe-only mode with empty control bindings and no ownership handover. This is the default for first start.
