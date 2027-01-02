@@ -83,12 +83,25 @@ class HeartbeatRetentionTests(unittest.TestCase):
         self.assertEqual(hb.scheduled_deadlines,[])
         self.assertEqual(hb.periodic_lateness,[])
 
-        hb.scheduled_deadlines.append(time.monotonic())
-        hb._check(periodic=True,scheduled_deadline=hb.scheduled_deadlines[-1])
+        scheduled=time.monotonic()
+        hb._check(periodic=True,scheduled_deadline=scheduled)
         self.assertEqual(len(hb.deadlines),1)
         self.assertEqual(len(hb.scheduled_deadlines),1)
         self.assertEqual(len(hb.periodic_lateness),1)
+        self.assertEqual(hb.scheduled_deadlines,[scheduled])
         self.assertEqual(len(hb.executions),2)
+
+    def test_inactive_periodic_check_does_not_append_partial_diagnostics(self):
+        class Controller:
+            def heartbeat_check(self, now):raise AssertionError('inactive check ran')
+
+        hb=IndependentHeartbeat(Controller())
+        hb.set_active(False)
+        hb._check(periodic=True,scheduled_deadline=time.monotonic())
+        self.assertEqual(hb.deadlines,[])
+        self.assertEqual(hb.scheduled_deadlines,[])
+        self.assertEqual(hb.periodic_lateness,[])
+        self.assertEqual(hb.executions,[])
 
     def test_no_expired_data_keeps_existing_history_objects(self):
         hb=self.make_heartbeat()

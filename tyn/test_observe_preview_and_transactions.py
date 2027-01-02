@@ -101,7 +101,7 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertIn('A true zero remains visible; unavailable intervals remain gaps.',dashboard_html('a'*32).decode())
         self.assertIn('Price history coverage',dashboard_html('a'*32).decode())
 
-    def test_up_next_uses_active_reserve_schedule_not_draft(self):
+    def test_next_action_api_uses_active_reserve_schedule_without_overview_banner(self):
         _,app=self.make_app()
         app.connect(reconcile_safe=False)
         ui=NativeDashboardRuntime(app).state()
@@ -111,7 +111,9 @@ class ObservePreviewAndTransactions(TestCase):
         self.assertEqual(transition['reserve_percent'],10)
         self.assertEqual(transition['at'],'2026-12-04T23:00:00+11:00')
         html=dashboard_html('a'*32).decode()
-        self.assertIn('Next change from active persisted reserve schedule',html)
+        self.assertNotIn('Next change from active persisted reserve schedule',html)
+        self.assertNotIn('id="next-plan"',html)
+        self.assertNotIn('Up next',html)
 
     def test_history_absence_stays_unavailable_when_pair_is_unconfirmed(self):
         _,app=self.make_app()
@@ -589,9 +591,10 @@ class ObservePreviewAndTransactions(TestCase):
                          app.ctrl.last_decision_record['q1_first_deficit'])
         self.assertEqual(ui['vo']['quantities']['Q1']['obligations'],
                          app.ctrl.last_decision_record['q1_obligations'])
-        self.assertEqual(ui['selected_intent']['source'],'controller_record')
-        self.assertEqual(ui['selected_intent']['intent'],app.ctrl.last_decision_record['decision']['intent'].value)
-        self.assertEqual(ui['selected_intent']['quantities']['Q1']['kwh'],app.ctrl.last_decision_record['q1_kwh'])
+        self.assertEqual(ui['selected_intent']['source'],'read_only_preview')
+        self.assertFalse(ui['selected_intent']['authorized'])
+        self.assertEqual(ui['selected_intent']['intent'],ui['read_only_preview']['vo_va']['decision']['intent'].value)
+        self.assertEqual(ui['selected_intent']['quantities']['Q1']['kwh'],ui['read_only_preview']['vo_va']['q1_kwh'])
         self.assertEqual(ui['execution']['stage'],'observe_only')
         self.assertIn('device readback',ui['execution']['readback'].lower())
         self.assertEqual(app.ctrl.dev.log,[])
@@ -625,7 +628,11 @@ class ObservePreviewAndTransactions(TestCase):
         ui=NativeDashboardRuntime(app).state()
         self.assertEqual(ui['mode'],'commissioning')
         self.assertEqual(ui['decision']['action'],ui['va']['action'])
-        self.assertTrue(ui['decision']['current_for_market'])
+        # Commissioned DISARM now publishes advisory-only state: a manually
+        # recorded same-slot executor resolve is historical, not current.
+        self.assertFalse(ui['decision']['current_for_market'])
+        self.assertEqual(ui['selected_intent']['source'],'read_only_preview')
+        self.assertFalse(ui['selected_intent']['authorized'])
         self.assertEqual(ui['timing']['execution_stage'],'disarmed')
         self.assertEqual(ui['execution']['stage'],'disarmed')
         self.assertEqual(ui['execution']['readback'],'No economic command is authorized; device SAFE is not claimed.')
@@ -641,6 +648,8 @@ class ObservePreviewAndTransactions(TestCase):
                 payload=json.loads(response.read())
             self.assertEqual(payload['mode'],'commissioning')
             self.assertEqual(payload['decision']['action'],payload['va']['action'])
+            self.assertFalse(payload['decision']['current_for_market'])
+            self.assertEqual(payload['selected_intent']['source'],'read_only_preview')
             self.assertEqual(payload['execution']['stage'],'disarmed')
             self.assertEqual(payload['timing']['execution_stage'],'disarmed')
             self.assertEqual(app.ctrl.dev.log,[])

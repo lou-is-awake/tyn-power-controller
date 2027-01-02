@@ -1,6 +1,6 @@
-# TYN Power Controller documentation — Version 1.08
+# TYN Power Controller documentation — Version 1.1.1
 
-These guides describe Version 1.08 (Supervisor version `1.0.8`). Offline regression tests passed; no current-release desktop/landscape review or live HA validation is claimed.
+These guides describe TYN Power Controller `1.1.1`, which combines a historically learned household base load with planned EV charging and weather-informed AC forecasts to optimise battery energy supply around expected household demand. The [verification summary](RELEASE_TEST_SUMMARY.md) records the exact tests, their limitations and the release boundary; no live HA validation is claimed.
 
 ## Current guides
 
@@ -13,9 +13,11 @@ These guides describe Version 1.08 (Supervisor version `1.0.8`). Offline regress
 - [AI-assisted setup](AI_INSTALL.md): read-only mapping review and privacy boundaries.
 - [Dependencies](DEPENDENCIES.md): runtime, image and upstream platform dependencies.
 - [IP provenance](IP_PROVENANCE.md), [third-party inventory](THIRD_PARTY_INVENTORY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
-- [Changelog](CHANGELOG.md) and [Version 1.08 verification summary](RELEASE_TEST_SUMMARY.md).
+- [Changelog](CHANGELOG.md) and [Version 1.1.1 verification summary](RELEASE_TEST_SUMMARY.md).
 - [Source allowlist](SOURCE_ALLOWLIST.md): shipped file classes and privacy exclusions.
 
 ## Release boundary
 
-Version 1.08 adds bounded native-input reconnect, independent persistent-fault reporting, HA Recorder-backed recovery of adaptive PV and seven-day household load, and consistent current PV-model diagnostics. The existing Vo/Va economic rules, actuator precision, authority and 72-hour heartbeat diagnostics are retained. Offline tests passed; no current-release desktop/landscape browser or live installation test is claimed. No support, update or compatibility promise is made.
+Version 1.1.1 retains monitoring, learning and advisory Vo/Va after verified DISARM, with the actuator executor and heartbeat inactive after release. It supports opt-in recurring EV forecast rules and separates active Controls readbacks from Settings configuration and EV & AC planning. Existing authority checks, economic rules, device limits, native-input reconnect, persistent fault reporting and 72-hour in-memory heartbeat diagnostics are retained. See the current verification summary for scope and remaining limitations. No support, update or compatibility promise is made.
+
+Version 1.1.1 incorporates live development feedback on editable curtailment, internal revision presentation, local-only timestamp display, overview banner removal, and verbose bounded diagnostic logs. See the [consolidated issue](https://github.com/lou-is-awake/tyn-power-controller/issues/8) for live rendered acceptance.

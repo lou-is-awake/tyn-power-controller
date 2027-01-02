@@ -102,6 +102,26 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         finally:
             app.ctrl.dev.write = original_write
 
+    def test_repeated_release_after_completed_disarm_is_historical_and_does_not_read_or_write(self):
+        app = self._fake_app()
+        adapter = NativeDashboardRuntime(app)
+        app.arm_requested = False
+        app.release_complete = True
+        app.ctrl.released = True
+        app.ctrl.release_pending = False
+        app.ctrl.release = lambda: self.fail('repeated release must not call controller.release')
+        app.ctrl.readback_snapshot = lambda: self.fail('repeated release must not read device state')
+
+        reply = adapter._release_reply()
+
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(reply.body['status'], 'already_disarmed')
+        self.assertTrue(reply.body['completed'])
+        self.assertFalse(reply.body['readback']['verified'])
+        self.assertFalse(reply.body['readback']['fresh'])
+        self.assertTrue(reply.body['readback']['historical'])
+        self.assertIsNone(reply.body['execution']['profile'])
+
     def test_sim_step_is_not_an_available_or_callable_production_action(self):
         t = int(stamp('2026-12-29T12:00:00+11:00'))
         options, native, controls = fixture_options(True)
@@ -155,6 +175,35 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         self.assertEqual(upgraded.source.policy, adapter.source.policy)
         self.assertFalse(upgraded.app.ctrl.armed)
 
+    def test_weekly_ev_http_stage_apply_readback_and_conflict_after_verified_disarm(self):
+        app=self._fake_app();adapter=NativeDashboardRuntime(app);base=self._server(adapter)
+        app.ctrl.arm();app.manual_dispatch('export_pv')
+        with self._post(base,'release',{}) as response:
+            self.assertEqual(json.loads(response.read())['status'],'safe_verified')
+        before=list(app.ctrl.dev.log)
+        def get():return json.loads(urlopen(base+'/api/state',timeout=3).read())
+        state=get();old_token=state['settings']['draft_token'];rules=state['settings']['active_ev_schedule_rules']
+        self.assertEqual(len(rules),7);self.assertFalse(any(x['enabled'] for x in rules))
+        staged=[dict(x) for x in rules];staged[0].update(enabled=True,start_local='21:15',duration_hours=2.5)
+        malformed=[dict(x) for x in staged];malformed[0]['enabled']=1
+        with self.assertRaises(HTTPError) as invalid:self._post(base,'settings_stage',{'key':'ev_schedule_rules','value':malformed,'draft_token':old_token})
+        self.assertEqual(invalid.exception.code,400)
+        with self._post(base,'settings_stage',{'key':'ev_schedule_rules','value':staged,'draft_token':old_token}) as response:
+            self.assertEqual(response.status,202);body=json.loads(response.read())
+        current=get();token=body['settings_draft_token'];self.assertEqual(token,current['settings']['draft_token']);self.assertNotEqual(token,old_token)
+        self.assertEqual(current['settings']['active_ev_schedule_rules'],rules)
+        self.assertEqual(next(x['value'] for x in current['settings']['fields'] if x['key']=='ev_schedule_rules'),staged)
+        with self.assertRaises(HTTPError) as stale:self._post(base,'settings_apply',{'draft_token':old_token})
+        self.assertEqual(stale.exception.code,409)
+        with self._post(base,'settings_apply',{'draft_token':token}) as response:
+            self.assertEqual(response.status,202);body=json.loads(response.read())
+        current=get();self.assertEqual(current['settings']['active_ev_schedule_rules'],staged);self.assertEqual(body['settings_draft_token'],current['settings']['draft_token']);self.assertFalse(current['controller']['arm_requested'])
+        self.assertEqual(current['settings']['draft_status'],'Clean');self.assertFalse(app.source.inputs.ev_plan_committed)
+        self.assertEqual(app.ctrl.dev.log,before)
+        with self._post(base,'release',{}) as response:
+            repeat=json.loads(response.read());self.assertEqual(repeat['status'],'already_disarmed');self.assertFalse(repeat['readback']['fresh'])
+        self.assertEqual(app.ctrl.dev.log,before)
+
     def test_settings_draft_token_rejects_stale_stage_and_apply(self):
         app = self._fake_app()
         adapter = NativeDashboardRuntime(app)
@@ -172,6 +221,101 @@ class DashboardBackendSafetyTests(unittest.TestCase):
         state = adapter.state()
         self.assertEqual(state['settings']['revision'], 2)
         self.assertNotEqual(state['settings']['draft_token'], token2)
+
+    def test_curtailment_http_validation_stage_apply_and_restore(self):
+        app=self._fake_app();app.safety_heartbeat.stop()
+        app.preview_dispatch=app.dispatch
+        adapter=NativeDashboardRuntime(app);base=self._server(adapter)
+        initial=adapter.state()['settings']
+        self.assertEqual(initial['active']['curtailment_threshold'],.01)
+        token=initial['draft_token']; writes=len(app.ctrl.dev.log)
+        for value in (-.01,.001,True,"0.03",float('inf')):
+            with self.assertRaises(HTTPError) as err:
+                self._post(base,'settings_stage',{'key':'curtailment_threshold','value':value,'draft_token':token})
+            self.assertEqual(err.exception.code,400)
+        with self._post(base,'settings_stage',{'key':'curtailment_threshold','value':.03,'draft_token':token}) as response:
+            staged=json.loads(response.read())
+        self.assertEqual(adapter.state()['settings']['active']['curtailment_threshold'],.01)
+        self.assertEqual(app.ctrl.dispatch.curtailment_threshold_aud_kwh,.01)
+        with self._post(base,'settings_restore',{'draft_token':staged['settings_draft_token']}) as response:
+            token=json.loads(response.read())['settings_draft_token']
+        self.assertEqual(next(f['value'] for f in adapter.state()['settings']['fields'] if f['key']=='curtailment_threshold'),.01)
+        with self._post(base,'settings_stage',{'key':'curtailment_threshold','value':.03,'draft_token':token}) as response:
+            token=json.loads(response.read())['settings_draft_token']
+        with self._post(base,'settings_apply',{'draft_token':token}) as response:
+            applied=json.loads(response.read())
+        self.assertEqual(applied['message'],'Validated settings applied')
+        self.assertEqual(applied['settings_revision'],2)
+        self.assertEqual(adapter.state()['settings']['active']['curtailment_threshold'],.03)
+        self.assertFalse(app.arm_requested)
+        self.assertEqual(len(app.ctrl.dev.log),writes)
+        self.assertEqual(app.dispatch.curtailment_threshold_aud_kwh,.03)
+        self.assertEqual(app.preview_dispatch.curtailment_threshold_aud_kwh,.03)
+        self.assertEqual(app.ctrl.dispatch.curtailment_threshold_aud_kwh,.03)
+        # The new persisted setting is installed even if deployment defaults differ.
+        app.dispatch=app.ctrl.dispatch=app.preview_dispatch=synthetic_dispatch_settings()
+        reloaded=NativeDashboardRuntime(app)
+        self.assertEqual(reloaded.state()['settings']['active']['curtailment_threshold'],.03)
+        self.assertEqual(app.dispatch.curtailment_threshold_aud_kwh,.03)
+        self.assertEqual(app.preview_dispatch.curtailment_threshold_aud_kwh,.03)
+
+    def test_curtailment_apply_refreshes_read_only_advisory_without_actuation(self):
+        from test_independent_safety import active_runtime
+        from test_disarm_observer import DisarmObserver
+        from test_native_qualification import BASE as preview_base
+        from runtime import row
+        _,app=active_runtime()
+        self.addCleanup(lambda: None if app.closed else app.stop())
+        app.safety_heartbeat.stop();app.control_enabled=True
+        self.assertTrue(app.safe(operator_release=True))
+        DisarmObserver.cover_forward_sell_prices(app)
+        app.preview_dispatch=app.dispatch
+        now=preview_base+30
+        app.step(now,[('pv',row(now,2100,'W')),('load',row(now,450,'W')),('soc',row(now,70,'%'))])
+        self.assertEqual(app.preview['target']['export_limit_kw'],10.)
+        before=list(app.ctrl.dev.log)
+        adapter=NativeDashboardRuntime(app)
+        adapter.dispatch('settings_stage',{'key':'curtailment_threshold','value':.70,
+            'draft_token':adapter.state()['settings']['draft_token']})
+        adapter.dispatch('settings_apply',{'draft_token':adapter.state()['settings']['draft_token']})
+        self.assertIsNone(app.preview_key)
+        self.assertEqual(app.preview['status'],'unavailable')
+        app._refresh_read_only_preview(now)
+        self.assertEqual(app.preview['status'],'available')
+        self.assertEqual(app.preview['target']['export_limit_kw'],0.)
+        self.assertTrue(app.preview['read_only'])
+        self.assertFalse(app.arm_requested)
+        self.assertIsNone(app.ctrl.authorization)
+        self.assertEqual(app.ctrl.dev.log,before)
+
+    def test_curtailment_apply_preserves_arm_and_requalifies_auto_authority(self):
+        from test_independent_safety import active_runtime
+        _,app=active_runtime()
+        self.addCleanup(lambda: None if app.closed else app.stop())
+        app.safety_heartbeat.stop();app.control_enabled=True
+        app.preview_dispatch=app.dispatch
+        adapter=NativeDashboardRuntime(app)
+        self.assertEqual(app.ctrl.dev.read('mode'),'sell')
+        self.assertEqual(app.ctrl.authorization.curtailment_threshold_aud_kwh,.01)
+        adapter.dispatch('settings_stage',{'key':'curtailment_threshold','value':.70,
+           'draft_token':adapter.state()['settings']['draft_token']})
+        adapter.dispatch('settings_apply',{'draft_token':adapter.state()['settings']['draft_token']})
+        self.assertTrue(app.arm_requested)
+        self.assertTrue(app.ctrl.armed)
+        self.assertIsNone(app.ctrl.precomputed_vo)
+        self.assertIsNone(app.preview_key)
+        self.assertEqual(app.ctrl.dispatch.curtailment_threshold_aud_kwh,.70)
+        self.assertEqual(app.ctrl.authorization.curtailment_threshold_aud_kwh,.01)
+        app.ctrl.heartbeat_check()
+        self.assertTrue(app.arm_requested)
+        self.assertTrue(app.ctrl.armed)
+        self.assertEqual(app.ctrl.dev.read('mode'),'self')
+        self.assertEqual(app.ctrl.dev.read('export'),0)
+        app.step(app.peer.t+15)
+        self.assertTrue(app.arm_requested)
+        self.assertEqual(app.ctrl.dev.read('export'),0)
+        if app.ctrl.authorization is not None:
+            self.assertEqual(app.ctrl.authorization.curtailment_threshold_aud_kwh,.70)
 
     def test_validated_glide_apply_while_armed_preserves_authority_and_queues_refresh(self):
         app = self._fake_app()

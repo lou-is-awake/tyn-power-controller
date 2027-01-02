@@ -1,61 +1,133 @@
 # Changelog
 
-## Version 1.08 — input recovery and persistent health warnings
+Notable changes are grouped by **New**, **Fixed** and **Removed**, in that order. Empty categories are omitted. The newest version appears first.
 
-- Restore native input subscriptions automatically after transient Core/transport failures, with bounded retries and fresh state reconciliation. Preserve durable operator intent and existing SAFE/authority protections.
-- Report a confirmed stalled input stream independently of the native event loop; repeat unresolved health warnings at a rate-limited interval and report recovery. Keep older warning table schema compatible.
-- Reconstruct qualified adaptive PV bins from original HA Recorder evidence following input recovery; preserve valid prior state, reject genuine source mismatches and show current model diagnostics separately from cached forecast history.
-- Compute the daily seven-local-day load profile from aligned HA Recorder power means for total load, AC and configured native EV. Retain prior dated complete profiles when coverage is invalid. Both historical reads run off the dispatcher/heartbeat path.
-- Keep current Vo/Va decision rules, manual ARM, full DISARM release and existing retained diagnostics unchanged.
+## Version 1.1.1
 
-## Version 1.07 — bounded diagnostics and database write reduction
+### New
 
-- Retain process-local, timestamped heartbeat diagnostic history for 72 hours; no additional persistent recorder. Preserve heartbeat cadence, checks and SAFE behavior.
-- Document why valid, held load and AC values still contribute to historical profile learning after live freshness expires, without qualifying as fresh input for current adjustments or dispatch.
-- Reduce redundant SQLite writes for unchanged local state, observed price intervals, same-timestamp observations, inactive warnings and identical journal state. Preserve new samples, changed values, source timestamps, history, safety transitions and commit boundaries.
-- Create the climate table at startup and prune its two-day history hourly instead of on every wake; retry pruning after rollback.
+- Editable export curtailment price threshold in Settings, in one-cent increments. Applying the setting saves it and updates the active value in Controls without changing ARM intent.
+- More detailed operational logs in ARM and observer modes, including volume and value decisions, advisory versus executed outcomes, device readback and heartbeat status.
+- Reorganised the complete changelog and refreshed documentation, including the household demand forecasting approach.
 
-## Version 1.06 — actuator precision, dashboard fixes and documentation
+### Fixed
 
-- Canonicalize numeric actuator setpoints to two decimal places before writes and use the same canonical target for authorization and readback. Positive numeric readbacks within inclusive ±0.01 native units match; SAFE zero and mode remain exact, and physical limits and authority checks remain in force. No Vo/Va calculation changes.
-- Consolidate current documentation and remove superseded development and historical evidence from the source package. Clarify current setup, paired native EV meter requirements, SOC liveness, Sydney/DST behavior, and version-specific operating limits.
-- In the dashboard, preserve partial measured streams and mark incomplete bins rather than filling missing streams with zero; use human-readable chart legends and explicit power/price/SOC units; shade forecast SOC only to the right of NOW; keep the reserve glide as schedule context; and show current confirmed prices on the main view with raw Va rationale and comparisons in Diagnostics.
+- Display dashboard times in local time consistently, while preserving schedule and timestamp handling.
 
-## Version 1.05 — Q4 recovery qualification and preserved ARM release fix
+### Removed
 
-- Compute Q4 from Q2 less the minimum extra retained inventory needed to serve planned next-cycle load without avoidable grid import and recover to the sell cutoff plus five points after committed EV charging.
-- Keep Q4 unavailable distinct from resolved zero when forecast coverage cannot establish the result; preserve the existing Q4 deadline and Va price/physical guards.
-- Preserve 1.04 manual ARM through price rollover, durable DISARM writer release, and transient health-warning debounce. Remove Q4-only near-dusk gate while retaining Q1–Q3 and prior Q2 stage behavior.
-- Anchor SOC fill at measured NOW and forecast only to the right; keep history and recorder unchanged.
+- Internal settings revision numbers from the review, confirmation and diagnostics screens.
+- Redundant Up Next banner from the overview.
 
-## Version 1.04 — operator ARM and release correction
+## Version 1.1.0
 
-- Separate operator ARM intent from temporary executor authority so manual profiles remain available in SAFE and through incomplete price intervals, while enforcing physical guards, serial device writes and readback.
-- Keep manual profiles through Amber rollover or missing pairs until the existing timer expires or a genuine physical protection requires SAFE.
-- Persist verified operator DISARM release; retry an unverified final SAFE and stop heartbeat, wake and restart reconciliation writes after release.
-- Debounce transient verified SAFE transitions in health warnings.
+### New
 
-## Version 1.03 — held SOC liveness
+- Observer mode: after a verified SAFE release, DISARM continues collecting data and calculating advisory Vo/Va while disabling the executor and heartbeat. Independent authority checks reject unintended execution. The normal Home Assistant App Stop stops TYN.
+- Recurring weekly EV load forecasts with individually enabled days, saved settings, quarter-hour starts and duration. One-off bookings take precedence; forecast energy is calibrated and post-EV Q4 recovery is aligned. No charger commands or automatic enablement.
+- Separate controller controls and applied readbacks from Settings, with EV and AC planning in their own view. Retain weather-based AC forecasting and current-day overrides.
 
-- Use an explicitly configured native gateway communication metric as alternative evidence for a valid held SOC; retain direct SOC and the existing 120-second lease. No new polling or control logic. Existing installs without the optional binding retain the battery-power proxy.
+### Fixed
 
-## Version 1.02 — persisted-settings compatibility hotfix
+- Display the full Semantic Versioning number.
+- Recover evidenced zero-PV history minutes from existing native observations without writing new chart data. Missing or invalid data remains missing.
 
-- Ignore only the two retired EV detector keys when loading saved Version 1.00 forecast settings. Preserve revision, calibration, policy, and all other settings and history.
-- No changes to control, VoVa, forecast logic or meter handling. Supervisor machine version 1.0.2.
+## Version 1.0.8
 
-## Version 1.01 — EV meter and health warning maintenance release
+### New
 
-- Replace duplicate load-minus-AC EV detection and internal EV energy integration with optional native EV power and cumulative energy bindings. Normalize W/kW and Wh/kWh, preserve valid zero/unchanged reports, expose unavailable/reset gaps, and retain EV planning and forecast behavior.
-- Decompose measured total load once; live EV and committed plan overlap by maximum contribution. Existing installations keep their settings and plan state; EV meter bindings remain optional.
-- Add deduplicated actionable health warning and recovery transitions from existing state, reusing configured notifications. No added control gate, HA entity, or long-term recorder retention. The external stopped-app monitor remains separate.
-- Preserve the v1.00 notification entity path by default, and add an explicit legacy notify-service target for installations where `notify.mobile_app_*` is a service rather than an entity. Both paths are constrained to one configured `notify` target.
-- Baseline: public GitHub commit `76766d7ef9b80f45bd2fa534fecc41ce6e0fc9a0`. Offline test outcomes are recorded in `RELEASE_TEST_SUMMARY.md`.
+- Independent detection of stalled input streams, with rate-limited repeat warnings and recovery notifications. Existing warning-table schemas remain compatible.
+- Daily household load profiles calculated from aligned seven-local-day HA Recorder power means, separating configured native EV and AC consumption. Retain prior complete profiles if coverage is invalid.
 
+### Fixed
 
-## Version 1.00 — prepared for acceptance
+- Automatically restore native input subscriptions after transient Home Assistant Core or transport failures, with bounded retries and fresh state reconciliation. Preserve operator intent and safety protections.
+- Reconstruct qualified adaptive PV bins from HA Recorder after input recovery. Preserve valid prior data, reject source mismatches and distinguish current model diagnostics from cached forecast history.
+- Run both historical reads off the dispatcher and heartbeat paths. Existing Vo/Va rules, ARM and DISARM behaviour remain unchanged.
 
-- Exact effective EV live lease integration; 96 focused regressions passed.
-- Retain preceding dashboard and guarded restart updates; no economic or actuator changes.
-- GPL-3.0-only, provenance, setup, operation and adaptation guides.
+## Version 1.0.7
 
+### New
+
+- Retain 72 hours of timestamped heartbeat diagnostics within the running process without adding a persistent recorder.
+- Document how valid held load and AC readings contribute to historical learning without qualifying as fresh dispatch inputs.
+
+### Fixed
+
+- Initialise the climate table at startup and prune two-day history hourly rather than on every wake, retrying after a rollback.
+
+### Removed
+
+- Redundant SQLite writes for unchanged state, price intervals, same-timestamp observations, inactive warnings and identical journal entries. Preserve new samples, changed values, timestamps, history and safety transitions.
+
+## Version 1.0.6
+
+### New
+
+- Consolidated setup and operating documentation, including paired native EV meters, SOC liveness, local-time/DST behaviour and version-specific limits.
+
+### Fixed
+
+- Use consistent two-decimal actuator setpoints for authorisation, writes and readback. Positive numerical readbacks within ±0.01 native units match; SAFE zero, mode, physical limits and authority checks remain exact or unchanged as applicable. No Vo/Va changes.
+- Preserve partial measured chart streams and mark incomplete bins rather than substituting zero.
+- Clarify chart legends and power, price and SOC units; display forecast SOC shading only after NOW, retain reserve glide context, and show confirmed prices on the main view and raw Va reasoning in Diagnostics.
+
+### Removed
+
+- Superseded development and historical evidence from the source package.
+
+## Version 1.0.5
+
+### Fixed
+
+- Calculate Q4 after retaining the energy required to serve planned next-cycle demand without avoidable grid import and recover to the sell cutoff plus five percentage points following committed EV charging.
+- Distinguish unavailable Q4 from confirmed zero when forecast coverage is incomplete. Preserve the Q4 deadline and Va price and physical guards.
+- Anchor SOC shading at measured NOW and show forecast shading only after it.
+
+### Removed
+
+- Q4-only near-dusk restriction. Q1–Q3, previous Q2 stage behaviour and 1.0.4 ARM, DISARM and warning safeguards remain unchanged.
+
+## Version 1.0.4
+
+### Fixed
+
+- Separate operator ARM intent from temporary executor authority so manual profiles remain available in SAFE and during incomplete price intervals, subject to physical guards, serial writes and readback.
+- Keep manual profiles through Amber rollover or missing price pairs until their timer expires or a genuine physical protection requires SAFE.
+- Persist verified DISARM release, retry an unverified final SAFE, and prevent heartbeat, wake or restart reconciliation writes after release.
+- Debounce transient verified SAFE changes in health warnings.
+
+## Version 1.0.3
+
+### Fixed
+
+- Allow a configured native gateway communication metric to qualify valid held SOC while retaining direct SOC and the existing 120-second lease. Installations without that optional binding retain the battery-power proxy. No new polling or control logic.
+
+## Version 1.0.2
+
+### Fixed
+
+- Load saved Version 1.0.0 settings by ignoring only the two retired EV detector keys. Preserve settings revision, calibration, policy, all other settings and history.
+
+## Version 1.0.1
+
+### New
+
+- Optional native EV power and cumulative energy meter bindings, with unit normalisation, valid zero and unchanged readings, and unavailable/reset-gap handling.
+- Deduplicated health warnings and recovery notifications using the configured notification target. No additional control gate, HA entity or recorder retention; the stopped-app monitor remains separate.
+- Optional legacy notify-service target for installations using a mobile-app notification service rather than an entity. The default v1.0.0 notification path remains available.
+
+### Fixed
+
+- Decompose measured total load once and avoid double counting overlapping live EV demand and committed plans by using their maximum contribution. Preserve existing settings, plan state and forecast behaviour.
+
+### Removed
+
+- Duplicate load-minus-AC EV detection and internal EV energy integration, replaced by optional native meters.
+
+## Version 1.0.0
+
+### New
+
+- Initial public release of TYN Power Controller, providing household energy forecasting, battery optimisation, EV load planning and a dashboard.
+- GPL-3.0-only source package, with setup, operation and adaptation guides.

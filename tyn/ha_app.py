@@ -1,6 +1,7 @@
 """Home Assistant App composition root. All physical calls use the Supervisor API."""
 from __future__ import annotations
 import http.client, json, logging, os, signal, sys, threading, time
+import logging.handlers, queue
 from math import isfinite
 from pathlib import Path
 from runtime import Peer
@@ -254,20 +255,93 @@ def build_runtime(options, *, path, token, http=http.client.HTTPConnection, ws=N
 def _load_options(path='/data/options.json'):
     with open(path,encoding='utf-8') as f: return json.load(f)
 
+class _OperationalLogHandler(logging.handlers.QueueHandler):
+    """Bounded diagnostic stdout: never make a controller wait on log I/O."""
+    def __init__(self,stream,*,capacity=1024):
+        super().__init__(queue.Queue(maxsize=capacity))
+        class UTCFormatter(logging.Formatter):
+            converter=time.gmtime
+        self.output_formatter=UTCFormatter('%(asctime)sZ %(levelname)s %(name)s %(message)s',
+                                            datefmt='%Y-%m-%dT%H:%M:%S')
+        self.stream=stream
+        self._stdout_fd=None
+        if stream is sys.stdout:
+            try:self._stdout_fd=stream.fileno()
+            except (AttributeError,OSError,ValueError):pass
+        self.dropped_count=0
+        self._reported_drops=0
+        self._sink_failures=0
+        self._stop_event=threading.Event()
+        self._tyn_operational=True
+        self.worker=threading.Thread(target=self._drain,name='tyn-operational-log',daemon=True)
+        self.worker.start()
+
+    def handleError(self,record):
+        # QueueHandler enqueues without blocking. Count a full queue or failed
+        # preparation rather than emitting to stderr on the controller thread.
+        self.dropped_count+=1
+
+    def _write(self,record):
+        # Deliberately not another logging Handler: an unresponsive stdout
+        # must not hold a handler lock during interpreter logging shutdown.
+        message=self.output_formatter.format(record)+'\n'
+        if self._stdout_fd is not None:
+            # Avoid acquiring sys.stdout's buffered I/O lock in a daemon that
+            # may be blocked during interpreter finalization. The kernel write
+            # can block only this diagnostic thread, not controller shutdown.
+            pending=memoryview(message.encode('utf-8','backslashreplace'))
+            while pending:
+                count=os.write(self._stdout_fd,pending)
+                if count<=0:raise OSError('stdout unavailable')
+                pending=pending[count:]
+        else:
+            self.stream.write(message);self.stream.flush()
+
+    def _drain(self):
+        while not self._stop_event.is_set() or not self.queue.empty():
+            try:record=self.queue.get(timeout=.05)
+            except queue.Empty:continue
+            try:
+                dropped=self.dropped_count+self._sink_failures
+                if dropped!=self._reported_drops:
+                    warning=logging.LogRecord('tyn.logging',logging.WARNING,'',0,
+                        'operational_log_backpressure dropped_since_last=%d dropped_total=%d',
+                        (dropped-self._reported_drops,dropped),None)
+                    self._write(warning)
+                    self._reported_drops=dropped
+                self._write(record)
+            except Exception:
+                # Output failure is not a runtime or physical safety failure.
+                # The producer and the independent watchdog remain unaffected.
+                self._sink_failures+=1
+            finally:self.queue.task_done()
+
+    def stop(self,timeout=.5):
+        # Normal shutdown drains the queue. An unresponsive output sink does
+        # not stall app shutdown or the safety path; the daemon can terminate.
+        self._stop_event.set()
+        self.worker.join(timeout=timeout)
+        return not self.worker.is_alive()
+
+
 def main():
-    # The container's stdout is collected by the Supervisor app log. Keep
-    # timestamps UTC and operational summaries at INFO without logging entity
-    # payloads, tokens, or household measurements.
-    class UTCFormatter(logging.Formatter):
-        converter=time.gmtime
+    # Supervisor collects container stdout. The bounded queue keeps this
+    # diagnostic I/O independent of the runtime/heartbeat deadlines.
     root=logging.getLogger()
     root.setLevel(logging.INFO)
+    handler=None
     if not any(getattr(h,'_tyn_operational',False) for h in root.handlers):
-        handler=logging.StreamHandler(sys.stdout)
-        handler.setFormatter(UTCFormatter('%(asctime)sZ %(levelname)s %(name)s %(message)s',
-                                          datefmt='%Y-%m-%dT%H:%M:%S'))
-        handler._tyn_operational=True
+        handler=_OperationalLogHandler(sys.stdout)
         root.addHandler(handler)
+    try:_run_app()
+    finally:
+        if handler is not None:
+            root.removeHandler(handler)
+            handler.stop()
+            handler.close()
+
+
+def _run_app():
     options=_load_options()
     token=os.environ.get('SUPERVISOR_TOKEN')
     if not token: raise RuntimeError('Supervisor did not inject SUPERVISOR_TOKEN')
@@ -284,7 +358,8 @@ def main():
     profile_thread.start()
     web_thread=threading.Thread(target=server.serve_forever,name='tyn-dashboard',daemon=True)
     web_thread.start()
-    print('TYN Power Controller started: '+app.dashboard_name,flush=True)
+    try:logging.getLogger('tyn.app').info('TYN Power Controller started: %s',app.dashboard_name)
+    except Exception:pass
     try: stopped.wait()
     finally:
         stopped.set();profile_thread.join(timeout=1)

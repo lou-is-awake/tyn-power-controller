@@ -1,4 +1,4 @@
-# Commissioning, operation handover, and rollback — Version 1.08
+# Commissioning, operation handover, and rollback — Version 1.1.1
 
 This runbook describes a human-approved ownership transfer. Installing or starting the App does not authorize control. Do not operate two writers in parallel.
 
@@ -37,13 +37,13 @@ If the owner has not confirmed the transfer, remain observe-only and disarmed.
 
 1. Request Release/SAFE using the authenticated app control.
 2. Confirm actual device readbacks match SAFE. If not, stop and investigate using the device’s own controls and protection procedures.
-3. After final SAFE is verified, the controller relinquishes follow-on writes. Confirm the device readback, then stop TYN. Heartbeat, wake and restart must not reassert SAFE against a later external device change after release is complete. Keep all other writers stopped until control ownership is clear.
+3. After final SAFE is verified, TYN relinquishes actuation and enters observer operation. Confirm actual final readbacks, then verify that the actuator executor and independent heartbeat are inactive while forecasts, advisory Vo/Va and data collection continue. Later external changes must not trigger SAFE reassertion after release; a cached readback is not a fresh device reading. For a rollback or actual process shutdown, stop TYN using the native Home Assistant App Stop feature. Keep other writers stopped until ownership is clear.
 4. Preserve TYN data and the HA backup. Restore the previous package/configuration only after confirming a single intended writer.
 5. Re-enable a prior controller only as a separate reviewed transition. Never start it while TYN remains authoritative.
 
 ## Removal
 
-Version 1.08 has no TYN MQTT publisher and performs no broker cleanup. Historical Version 1.00 source review found one retained power discovery topic, `homeassistant/sensor/tyn_ev_power/config`, and non-retained `tyn/ev/state` power messages; it did not find a TYN EV energy discovery topic. If an older install enabled that publisher, first inspect whether anything consumes its TYN power entity and move that consumer to its independent native meter. Only then, as a separate operator-approved migration, clear that exact retained TYN power discovery and verify its removal. Do not delete a pre-existing HA Energy Integration entity, its statistic identity, Recorder history, or the independently owned native EV meter/session/notification automation. Do not clear any broker topic on the assumption that Version 1.08 will do it automatically.
+Version 1.1.1 has no TYN MQTT publisher and performs no broker cleanup. Historical Version 1.0.0 source review found one retained power discovery topic, `homeassistant/sensor/tyn_ev_power/config`, and non-retained `tyn/ev/state` power messages; it did not find a TYN EV energy discovery topic. If an older install enabled that publisher, first inspect whether anything consumes its TYN power entity and move that consumer to its independent native meter. Only then, as a separate operator-approved migration, clear that exact retained TYN power discovery and verify its removal. Do not delete a pre-existing HA Energy Integration entity, its statistic identity, Recorder history, or the independently owned native EV meter/session/notification automation. Do not clear any broker topic on the assumption that Version 1.1.1 will do it automatically.
 
 App policy and learned state live under TYN’s `/data` directory. Back up before removal. Remove only TYN-owned data through the supported Supervisor administrator workflow. Do not remove other apps’ data.
 

@@ -1,6 +1,6 @@
-# Source allowlist — Version 1.08
+# Source allowlist — Version 1.1.1
 
-This source tree is TYN Power Controller Version 1.08; Supervisor machine version is `1.0.8`. This maintenance release reconnects native inputs after transport failure, adds bounded persistent warning reminders, uses HA Recorder for historical PV and daily load-profile reconstruction, and reconciles current PV diagnostics. Offline verification is recorded in the release summary; no live deployment or current-release browser review is claimed. The manifest and `tyn/SHA256SUMS` cover the shipped runtime source, tests, generic examples, configuration, licence/notices and operator documentation, excluding their self-references.
+This source tree is TYN Power Controller Version 1.1.1; Supervisor machine version is `1.1.1`. This development iteration retains completed-DISARM observer operation and recurring EV forecasting, and adds editable curtailment, simpler dashboard display and bounded diagnostic logging. The release summary records actual verification scope; no live installation qualification is claimed. The manifest and `tyn/SHA256SUMS` cover the shipped runtime source, tests, generic examples, configuration, licence/notices and operator documentation, excluding their self-references.
 
 ## Current documentation shipped
 
@@ -10,6 +10,6 @@ This source tree is TYN Power Controller Version 1.08; Supervisor machine versio
 - Runtime/build and rights: `tyn/DEPENDENCIES.md`, `tyn/IP_PROVENANCE.md`, `tyn/THIRD_PARTY_INVENTORY.md`, `tyn/THIRD_PARTY_NOTICES.md`.
 - Release record: `tyn/CHANGELOG.md`, `tyn/RELEASE_TEST_SUMMARY.md`.
 
-The package contains no actual entity maps, credentials, household telemetry, private replay rows, private Library IDs, hostnames, serials or observation exports. Binding and installation examples are generic. Tests and release verification are synthetic/offline.
+The package contains no actual entity maps, credentials, household telemetry, private replay rows, private Library IDs, hostnames, serials or observation exports. Binding and installation examples are generic. Tests and release verification are synthetic/offline, including `test_disarm_observer.py`, `test_ev_weekly_schedule.py`, `test_dashboard_ui_revision.py`, `test_operational_logging.py`, and the chart/UI Node regression.
 
 Legacy beta/RC evidence, development and parity notes, and superseded commissioning gates are intentionally excluded from this release package. The original files remain in public repository history; they are not part of this source package.

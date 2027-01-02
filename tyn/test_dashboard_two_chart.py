@@ -237,6 +237,29 @@ class DashboardTwoChartTests(unittest.TestCase):
         self.assertEqual(app.ctrl.last_decision_snapshot(), before)
         self.assertEqual(app.ctrl.dev.log, [])
 
+    def test_chart_reconstructs_held_pv_zero_from_existing_valid_observations(self):
+        endpoint,app=fixture(BASE,dispatch=synthetic_dispatch_settings(),synthetic_history=True)
+        install_initial_states(endpoint,app);app.connect(reconcile_safe=False)
+        self.addCleanup(lambda:None if app.closed else app.stop())
+        db=app.j.db;minute=int(app.peer.t//60)*60;app.peer.t=minute+240
+        db.execute("DELETE FROM chart_samples WHERE role='pv' AND source_at>=?",(minute,))
+        # Full four quarter-minute observations, agreeing at zero, are held
+        # HA history. A missing quarter and explicit unavailable sample differ.
+        for bucket,quarters in ((minute,(0,15,30,45)),(minute+60,(0,15,45)),(minute+120,(0,15,30,45))):
+            for offset in quarters:
+                t=bucket+offset;available=not(bucket==minute+120 and offset==30)
+                db.execute('INSERT OR REPLACE INTO telemetry(t,pv) VALUES(?,?)',(t,0. if available else None))
+                db.execute('INSERT OR REPLACE INTO telemetry_quality VALUES(?,?,?,?,?,?)',(t,0,0,int(available),0,0))
+        # Other measured streams present, including legitimate zero grid flow.
+        for role,value in (('load',1000.),('battery_power',-1000.),('grid_power',0.)):
+            db.execute('INSERT OR REPLACE INTO chart_samples VALUES(?,?,?)',(role,minute+30.,value))
+        count=db.execute('SELECT COUNT(*) FROM chart_samples').fetchone()[0];before=list(app.ctrl.dev.log)
+        s=NativeDashboardRuntime(app).state();pv=s['history']['pv']
+        held=[x for x in pv if x.get('basis')=='held_ha_state']
+        self.assertEqual(held,[{'at_epoch':float(minute+30),'pv_kw':0.0,'basis':'held_ha_state'}])
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM chart_samples').fetchone()[0],count)
+        self.assertEqual(app.ctrl.dev.log,before)
+
     def test_neutral_va_display_uses_not_applicable_without_erasing_blocked_states(self):
         html=dashboard_html('a'*32).decode()
         self.assertIn("const neutral=assessed&&va.action==='self_consume'&&va.reason_code==='neutral_no_supported_economic_action'",html)
@@ -344,6 +367,9 @@ class DashboardTwoChartTests(unittest.TestCase):
                 end_time=iso(slot+300),estimate=False,data_source='polling',forecast=points)
         app.connect(reconcile_safe=False)
         self.addCleanup(lambda:None if app.closed else app.stop())
+        # A current computed economic record is displayable while operator ARM
+        # is requested, without claiming actual actuation from the chart.
+        app.arm_requested=True
         app.ctrl.last_decision_record={'decision':{'intent':'sell','grid_kw':1.25,
             'ess_kw':0.0,'quantity_kwh':1.25,'deadline':None,'explanation':'Current confirmed sale.'},
             'q1_kwh':0,'q2_kwh':1.25,'q3_kwh':0,'q4_kwh':0,'va':{'status':'eligible'}}
@@ -353,6 +379,12 @@ class DashboardTwoChartTests(unittest.TestCase):
         self.assertEqual(state['va_current_grid']['slot_start'],datetime.fromtimestamp(slot,ZONE).isoformat())
         self.assertEqual(next(x for x in state['timeline'] if x['start_epoch']==slot)['va_grid_kw'],1.25)
         self.assertIn('no future signed grid-flow schedule',state['chart_projection'])
+        # The same cached record after DISARM is historical, not a current
+        # executor grid exchange.
+        app.arm_requested=False
+        disarmed=NativeDashboardRuntime(app).state()
+        self.assertIsNone(disarmed['va_current_grid']['kw'])
+        self.assertIsNone(next(x for x in disarmed['timeline'] if x['start_epoch']==slot)['va_grid_kw'])
         self.assertEqual(app.ctrl.dev.log,[])
 
 
